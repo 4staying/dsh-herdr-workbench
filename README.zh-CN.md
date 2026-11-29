@@ -6,6 +6,8 @@
 
 无需额外打开独立桌面端，也无需新建终端服务器——在 DSH 左侧栏打开 **Herdr 工作台**，即可一站式组织多机空间（Space）、标签页（Tab）、自由分屏（Pane），并实时跟进所有编码 Agent 的运行进度。
 
+![Herdr 工作台界面预览](docs/figure/hero_screenshot.jpg)
+
 ---
 
 ## 主要功能

@@ -6,6 +6,8 @@ Reattach and manage your running **Herdr** terminals and coding agents directly 
 
 No separate desktop app or new terminal server is needed—open **Herdr workbench** from the DSH sidebar to organize multi-machine Spaces, Tabs, and free-form split Panes while tracking all of your coding agents in real time.
 
+![Herdr Workbench in DeepSeek Harness](docs/figure/hero_screenshot.jpg)
+
 ---
 
 ## Key Features
