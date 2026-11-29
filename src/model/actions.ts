@@ -15,6 +15,11 @@ import type { TerminalDispatch } from "../surface/contracts.ts";
 export type Args = Record<string, any>;
 export interface Controls {
   ask(text: string, value?: string): Promise<string | null>;
+  formatClosePrompt?(preview: {
+    kind: "pane" | "tab" | "space";
+    name: string;
+    terminals: string[];
+  }): string;
   dialog(name: string, args?: Args): void;
   modal(): string;
   dismiss(): void;
@@ -166,9 +171,10 @@ export async function act(
         c,
         need(c === "space.close" ? sid : c === "tab.close" ? tid : pid, "target"),
         a.confirmed === true,
-        async (q) => {
+        async (q, preview) => {
           if (script) throw Error("Closing this space requires confirmed:true");
-          return (await ui.ask(q)) !== null;
+          const prompt = preview && ui.formatClosePrompt ? ui.formatClosePrompt(preview) : q;
+          return (await ui.ask(prompt)) !== null;
         },
         m,
       );

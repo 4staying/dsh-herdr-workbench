@@ -17,6 +17,7 @@ import {
   type AgentNode,
   type Tracked,
 } from "./agents";
+import { statusLabel, useT, type Translator } from "../i18n.ts";
 import {
   IconChevronDown,
   IconChevronRight,
@@ -31,7 +32,6 @@ import {
 } from "../ui/Icons.tsx";
 
 const EMPTY: readonly string[] = [];
-const stateName = { working: "工作中", blocked: "需要你", done: "完成", idle: "空闲" } as const;
 const shortSpace = (name?: string | null) => {
   if (!name) return "";
   const trimmed = name.replace(/[/\\]+$/, "");
@@ -39,13 +39,18 @@ const shortSpace = (name?: string | null) => {
   const parts = trimmed.split(/[/\\]/);
   return parts.at(-1) || trimmed;
 };
-const groupName = (g: { id: string; label: string }) =>
+const groupName = (t: Translator, g: { id: string; label: string }) =>
   g.id === "pinned"
-    ? "置顶"
+    ? t("pinned")
     : g.id.startsWith("priority:")
-      ? (({ 1: "空闲", 2: "工作中", 3: "完成", 4: "需要你" } as Record<string, string>)[
-          g.id.slice(9)
-        ] ?? g.label)
+      ? ((
+          {
+            1: t("status.idle"),
+            2: t("status.working"),
+            3: t("status.done"),
+            4: t("status.blocked"),
+          } as Record<string, string>
+        )[g.id.slice(9)] ?? g.label)
       : shortSpace(g.label);
 
 export interface AgentListProps {
@@ -130,14 +135,12 @@ function StatusGlyph({
   status?: "working" | "blocked" | "done" | "idle";
   compact?: boolean;
 }) {
+  const t = useT();
   if (!status) return null;
+  const label = statusLabel(t, status);
   if (status === "working") {
     return (
-      <span
-        className="hd-agent-badge-working"
-        title={stateName.working}
-        aria-label={stateName.working}
-      >
+      <span className="hd-agent-badge-working" title={label} aria-label={label}>
         <IconSpinner size={12} />
       </span>
     );
@@ -146,23 +149,17 @@ function StatusGlyph({
     return (
       <span
         className={`hd-status-pill hd-status-blocked${compact ? " hd-compact" : ""}`}
-        title={stateName.blocked}
+        title={label}
       >
-        {compact ? "!" : stateName.blocked}
+        {compact ? "!" : label}
       </span>
     );
   }
-  return (
-    <span
-      className="hd-agent-dot"
-      data-status={status}
-      title={stateName[status]}
-      aria-label={stateName[status]}
-    />
-  );
+  return <span className="hd-agent-dot" data-status={status} title={label} aria-label={label} />;
 }
 
 export const AgentList = React.memo(function AgentList(props: AgentListProps) {
+  const t = useT();
   const { terminals, viewed = EMPTY } = props;
   const [sort, setSort] = React.useState<"grouped" | "priority">(() => {
     try {
@@ -224,26 +221,26 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
     } catch {}
   };
 
-  function action(kind: AgentAction, t: SurfaceTerminal) {
+  function action(kind: AgentAction, term: SurfaceTerminal) {
     setError("");
     void Promise.resolve()
-      .then(() => props.onAction(kind, t.address))
+      .then(() => props.onAction(kind, term.address))
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }
 
   function row(n: AgentNode, childCount: number, key: string, inPrioritySection: boolean) {
-    const t = n.term,
-      pin = !!t.labels?.["herdr.pinned"];
-    const slash = t.address.indexOf("/");
-    const machine = slash >= 0 ? t.address.slice(0, slash) : null;
-    const localId = slash >= 0 ? t.address.slice(slash + 1) : t.address;
-    const isFocused = props.focused === t.address;
-    const spaceLabel = shortSpace(t.spaceName);
-    const titleLabel = terminalTitle(t);
-    const progName = t.program?.name || "";
+    const term = n.term,
+      pin = !!term.labels?.["herdr.pinned"];
+    const slash = term.address.indexOf("/");
+    const machine = slash >= 0 ? term.address.slice(0, slash) : null;
+    const localId = slash >= 0 ? term.address.slice(slash + 1) : term.address;
+    const isFocused = props.focused === term.address;
+    const spaceLabel = shortSpace(term.spaceName);
+    const titleLabel = terminalTitle(term);
+    const progName = term.program?.name || "";
     const hasDistinctTitle =
       !!titleLabel &&
-      titleLabel !== t.address &&
+      titleLabel !== term.address &&
       titleLabel !== localId &&
       titleLabel !== progName &&
       titleLabel !== spaceLabel;
@@ -273,8 +270,8 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
             type="button"
             className="hd-agent-fold"
             aria-expanded={!folded.has(key)}
-            title={`${childCount} 个子代理`}
-            aria-label={folded.has(key) ? "展开子代理" : "收起子代理"}
+            title={t("childAgentsCount", { count: childCount })}
+            aria-label={folded.has(key) ? t("expandChildren") : t("collapseChildren")}
             onClick={() => toggle(key)}
           >
             {folded.has(key) ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
@@ -290,7 +287,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
           className="hd-agent-main"
           title={`${primaryText} · ${metaParts.join(" · ")}`}
           aria-current={isFocused ? "true" : undefined}
-          onClick={() => action(t.pane ? "focus" : "peek", t)}
+          onClick={() => action(term.pane ? "focus" : "peek", term)}
         >
           <span className="hd-agent-title">
             <span className="hd-agent-name">{primaryText}</span>
@@ -302,33 +299,39 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
         </button>
         <StatusGlyph status={n.status} compact={inPrioritySection && !pin} />
         <details className="hd-agent-menu">
-          <summary aria-label={`${t.address} 的代理操作`} title="代理操作">
+          <summary
+            aria-label={t("agentActionsFor", { address: term.address })}
+            title={t("agentActions")}
+          >
             <IconMore size={13} />
           </summary>
           <div onClick={(e) => e.currentTarget.parentElement?.removeAttribute("open")}>
-            <button onClick={() => action("peek", t)}>预览</button>
-            <button onClick={() => action(pin ? "unpin" : "pin", t)}>
-              {pin ? "取消置顶" : "置顶"}
+            <button onClick={() => action("peek", term)}>{t("peek")}</button>
+            <button onClick={() => action(pin ? "unpin" : "pin", term)}>
+              {pin ? t("unpin") : t("pin")}
             </button>
-            {!!turnOf(t) && <button onClick={() => action("unread", t)}>标为未读</button>}
-            {t.pane ? (
-              <button onClick={() => action("park", t)}>收起到侧栏</button>
+            {!!turnOf(term) && (
+              <button onClick={() => action("unread", term)}>{t("markUnread")}</button>
+            )}
+            {term.pane ? (
+              <button onClick={() => action("park", term)}>{t("parkToSidebar")}</button>
             ) : (
               <>
-                <button onClick={() => action("keep", t)}>并到标签页</button>
-                <button onClick={() => action("keep-right", t)}>并到右侧</button>
-                <button onClick={() => action("keep-down", t)}>并到下方</button>
+                <button onClick={() => action("keep", term)}>{t("keepToTab")}</button>
+                <button onClick={() => action("keep-right", term)}>{t("keepRight")}</button>
+                <button onClick={() => action("keep-down", term)}>{t("keepDown")}</button>
               </>
             )}
-            {t.parent && (
+            {term.parent && (
               <button
                 onClick={() =>
-                  action(terminals.find((p) => p.address === t.parent)?.pane ? "focus" : "peek", {
-                    address: t.parent!,
-                  })
+                  action(
+                    terminals.find((p) => p.address === term.parent)?.pane ? "focus" : "peek",
+                    { address: term.parent! },
+                  )
                 }
               >
-                打开父代理
+                {t("openParentAgent")}
               </button>
             )}
           </div>
@@ -341,7 +344,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
 
   return (
     <section
-      aria-label="代理"
+      aria-label={t("agents")}
       className={`herdr-agents${collapsedSection ? " hd-section-collapsed" : ""}`}
     >
       <div className="hd-agents-head">
@@ -352,7 +355,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
           onClick={() => setCollapsedSection((v) => !v)}
         >
           {collapsedSection ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
-          <strong>代理</strong>
+          <strong>{t("agents")}</strong>
           {totalCount > 0 && <small className="hd-section-count">{totalCount}</small>}
         </button>
         {!collapsedSection && (
@@ -361,8 +364,8 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
               type="button"
               className="hd-mini-icon-btn"
               aria-pressed={searching}
-              aria-label="筛选代理"
-              title="筛选代理"
+              aria-label={t("filterAgents")}
+              title={t("filterAgents")}
               onClick={() => {
                 setSearching((open) => {
                   if (open) setQuery("");
@@ -373,20 +376,20 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
             >
               <IconSearch size={12} />
             </button>
-            <div className="hd-segmented" role="group" aria-label="排序方式">
+            <div className="hd-segmented" role="group" aria-label={t("sortMode")}>
               <button
                 type="button"
                 aria-pressed={sort === "priority"}
                 onClick={() => changeSort("priority")}
               >
-                优先
+                {t("sortPriority")}
               </button>
               <button
                 type="button"
                 aria-pressed={sort === "grouped"}
                 onClick={() => changeSort("grouped")}
               >
-                空间
+                {t("sortSpace")}
               </button>
             </div>
           </>
@@ -400,8 +403,8 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
               <input
                 ref={searchInput}
                 type="search"
-                aria-label="筛选代理"
-                placeholder="筛选代理…"
+                aria-label={t("filterAgents")}
+                placeholder={t("filterAgentsPlaceholder")}
                 value={query}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
@@ -421,9 +424,11 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
                   setNotice(null);
                 }}
               >
-                {notice.address}：{(stateName as Record<string, string>)[notice.kind]}
+                {notice.address}
+                {t("_lang") === "zh" ? "：" : ": "}
+                {statusLabel(t, notice.kind)}
               </button>
-              <button aria-label="关闭提醒" onClick={() => setNotice(null)}>
+              <button aria-label={t("dismissAlert")} onClick={() => setNotice(null)}>
                 <IconClose size={12} />
               </button>
             </div>
@@ -435,7 +440,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
           )}
           {!groups.length && (
             <div className="hd-agent-empty">
-              <span>{query ? "没有匹配的代理。" : "暂无活跃代理"}</span>
+              <span>{query ? t("noMatchingAgents") : t("noActiveAgents")}</span>
             </div>
           )}
           <div className="hd-agent-scroll">
@@ -456,7 +461,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
                     ) : (
                       <IconChevronDown size={11} />
                     )}
-                    <span>{groupName(group)}</span>
+                    <span>{groupName(t, group)}</span>
                     <small>{group.roots.length}</small>
                   </button>
                   {!folded.has(group.id) &&
@@ -490,6 +495,7 @@ export function PeekBar({
   onClose(): void;
   canKeep?: boolean;
 }) {
+  const t = useT();
   const [error, setError] = React.useState("");
   const invoke = (act: AgentAction, address: string, close: boolean) => {
     void Promise.resolve()
@@ -503,7 +509,7 @@ export function PeekBar({
   };
   const status = statusOf(terminal);
   return (
-    <header className="hd-peek-bar" aria-label="预览控制">
+    <header className="hd-peek-bar" aria-label={t("peekControls")}>
       <div className="hd-peek-title">
         <IconTerminal size={14} className="hd-peek-icon" />
         <strong>{terminalTitle(terminal)}</strong>
@@ -513,7 +519,7 @@ export function PeekBar({
       <div className="hd-peek-actions">
         {terminal.parent && (
           <button onClick={() => invoke("peek", terminal.parent!, false)}>
-            父代理 · {terminal.parent}
+            {t("parentAgentLabel", { parent: terminal.parent })}
           </button>
         )}
         {(terminal.pane || canKeep) && (
@@ -521,13 +527,13 @@ export function PeekBar({
             className={terminal.pane ? "" : "hd-primary"}
             onClick={() => invoke(terminal.pane ? "focus" : "keep", terminal.address, true)}
           >
-            {terminal.pane ? "回到窗格" : "并到标签页"}
+            {terminal.pane ? t("backToPane") : t("keepToTab")}
           </button>
         )}
         <button
           className="hd-icon-btn"
-          aria-label="关闭预览但不终止终端"
-          title="关闭预览 (Esc)"
+          aria-label={t("closePeekKeepRunning")}
+          title={t("closePeekHint")}
           onClick={onClose}
         >
           <IconClose size={14} />
@@ -574,6 +580,7 @@ function LaunchForm({
   onCancel,
   folders,
 }: AgentLauncherProps) {
+  const t = useT();
   const [listing, setListing] = React.useState<FolderListing | null>(null),
     [loadingFolder, setLoadingFolder] = React.useState(false);
   const folderEpoch = React.useRef(0);
@@ -612,7 +619,7 @@ function LaunchForm({
     setError("");
     try {
       const a = selected ? agents.find((a) => a.key === selected) : undefined;
-      if (selected && !a) throw Error("代理列表已变化，请重新选择。");
+      if (selected && !a) throw Error("Agent list changed; please select again.");
       await onLaunch(makeLaunch(machine, a, folder, task));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -623,7 +630,7 @@ function LaunchForm({
   };
   return (
     <form
-      aria-label="Start terminal or agent"
+      aria-label={t("startTerminalOrAgent")}
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -649,24 +656,24 @@ function LaunchForm({
       className="hd-launcher"
     >
       <div className="hd-launcher-target">
-        <span>目标机器</span>
-        <span className="hd-badge">{machine || "本机"}</span>
+        <span>{t("targetMachine")}</span>
+        <span className="hd-badge">{machine || t("local")}</span>
       </div>
       <label className="hd-field">
-        <span>程序</span>
+        <span>{t("program")}</span>
         <select value={key} onChange={(e) => setKey(e.target.value)} disabled={busy}>
-          <option value="">终端 · 默认 Shell</option>
+          <option value="">{t("defaultShell")}</option>
           {choices.map((a, i) => (
             <option key={a.key} value={a.key} disabled={!a.installed}>
               {a.name}
-              {!a.installed ? " · 未安装" : i < 9 ? ` · ${i + 1}` : ""}
+              {!a.installed ? t("notInstalled") : i < 9 ? ` · ${i + 1}` : ""}
             </option>
           ))}
         </select>
       </label>
       {loading && (
         <small className="hd-hint" role="status">
-          正在检查已安装的代理…
+          {t("checkingAgents")}
         </small>
       )}
       {discoveryError && (
@@ -675,12 +682,12 @@ function LaunchForm({
         </small>
       )}
       <div className="hd-field">
-        <label htmlFor="hd-launch-folder">起始目录</label>
+        <label htmlFor="hd-launch-folder">{t("startDirectory")}</label>
         <div className="hd-input-row">
           <input
             id="hd-launch-folder"
-            aria-label="起始目录"
-            placeholder={defaultFolder || "机器主目录"}
+            aria-label={t("startDirectory")}
+            placeholder={defaultFolder || t("machineHome")}
             value={folder}
             disabled={busy}
             onChange={(e) => setFolder(e.target.value)}
@@ -692,19 +699,19 @@ function LaunchForm({
               onClick={() => void browse(folder || defaultFolder || "")}
             >
               <IconFolder size={13} />
-              <span>{loadingFolder ? "读取中…" : "浏览"}</span>
+              <span>{loadingFolder ? t("loading") : t("browse")}</span>
             </button>
           )}
         </div>
       </div>
       {listing && (
         <fieldset className="hd-folder-picker" disabled={busy || loadingFolder}>
-          <legend>选择起始目录</legend>
+          <legend>{t("selectDirectory")}</legend>
           <div className="hd-folder-cwd">{listing.cwd}</div>
           <div className="hd-folder-list">
             {listing.parent && (
               <button type="button" onClick={() => void browse(listing.parent!)}>
-                <IconChevronUp size={12} /> 上级目录
+                <IconChevronUp size={12} /> {t("parentDirectory")}
               </button>
             )}
             {listing.folders.map((f) => (
@@ -715,7 +722,7 @@ function LaunchForm({
           </div>
           <div className="hd-launch-actions">
             <button type="button" onClick={() => setListing(null)}>
-              关闭
+              {t("close")}
             </button>
             <button
               type="button"
@@ -725,19 +732,19 @@ function LaunchForm({
                 setListing(null);
               }}
             >
-              使用此目录
+              {t("useThisDirectory")}
             </button>
           </div>
         </fieldset>
       )}
       {key && (
         <label className="hd-field">
-          <span>首个任务</span>
+          <span>{t("firstTask")}</span>
           <textarea
-            aria-label="首个任务"
+            aria-label={t("firstTask")}
             value={task}
             disabled={busy}
-            placeholder="可选：给代理的第一条消息"
+            placeholder={t("firstTaskPlaceholder")}
             onChange={(e) => setTask(e.target.value)}
           />
         </label>
@@ -749,10 +756,10 @@ function LaunchForm({
       )}
       <div className="hd-launch-actions">
         <button type="button" disabled={busy} onClick={onCancel}>
-          取消
+          {t("cancel")}
         </button>
         <button type="submit" className="hd-primary" disabled={busy}>
-          {busy ? "启动中…" : "启动"}
+          {busy ? t("starting") : t("start")}
         </button>
       </div>
     </form>

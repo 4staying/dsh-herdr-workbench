@@ -2,56 +2,10 @@ import * as React from "react";
 import { Workbench } from "./ui/Workbench.tsx";
 import { Api } from "./api.ts";
 import { TYPERT_REMOTE, ns } from "./contract.ts";
+import { createTranslator, en, zh, type Translator } from "./i18n.ts";
 const panel = "herdr-workbench";
-const en = {
-  name: "Herdr workbench",
-  off: "Disconnected",
-  online: "Connected",
-  connecting: "Connecting…",
-  lost: "Reconnecting…",
-  commands: "Commands",
-  machines: "Machines",
-  settings: "Settings",
-  connectTitle: "Connect to your terminals",
-  connectHint:
-    "Attach to the existing herdr-core through the official hc client. Opening this page alone does not contact a machine. Leaving the workbench detaches this view without stopping its terminals.",
-  connect: "Connect to core",
-  noSpace: "No space on this machine",
-  spaceHint:
-    "Start a space with a shell or an installed agent. Other clients will see its tabs and splits.",
-  newSpace: "New space",
-  newTab: "New tab",
-  local: "This computer",
-  refresh: "Refresh",
-  disconnect: "Disconnect",
-  newTerminal: "Start a terminal",
-  rename: "Rename",
-};
-const zh: typeof en = {
-  name: "Herdr 工作台",
-  off: "未连接",
-  online: "已连接",
-  connecting: "连接中…",
-  lost: "等待重连…",
-  commands: "命令",
-  machines: "机器",
-  settings: "设置",
-  connectTitle: "接回你的终端",
-  connectHint:
-    "工作台通过官方 hc 附着到已有的 herdr-core。首次打开不会连接机器；离开工作台只分离这次查看，不会终止终端。",
-  connect: "连接现有 core",
-  noSpace: "这台机器上还没有 Space",
-  spaceHint: "用 Shell 或已安装的 Agent 开始一个 Space。Tab 与分屏会同步给其他客户端。",
-  newSpace: "新建 Space",
-  newTab: "新建 Tab",
-  local: "本机",
-  refresh: "刷新",
-  disconnect: "断开",
-  newTerminal: "启动终端",
-  rename: "重命名",
-};
 class Boundary extends React.Component<
-  { children: React.ReactNode; report: (e: unknown) => void },
+  { children: React.ReactNode; report: (e: unknown) => void; t: Translator },
   { error?: string }
 > {
   state: { error?: string } = {};
@@ -64,8 +18,8 @@ class Boundary extends React.Component<
   render() {
     return this.state.error ? (
       <div role="alert" style={{ padding: 16 }}>
-        工作台渲染失败：{this.state.error}
-        <button onClick={() => this.setState({})}>重试</button>
+        {this.props.t("renderFailed", { error: this.state.error })}
+        <button onClick={() => this.setState({})}>{this.props.t("retry")}</button>
       </div>
     ) : (
       this.props.children
@@ -142,17 +96,21 @@ export async function apply(ctx: any) {
       ),
     );
     scope.slots.inject("main", () =>
-      scope.slots.register({ name: "main", key: panel, locale: panel }, (p: any) => (
-        <Boundary
-          report={(e) => {
-            try {
-              console.error("[herdr-workbench] render failed", e);
-            } catch {}
-          }}
-        >
-          <Workbench api={api} t={p.t ?? t} />
-        </Boundary>
-      )),
+      scope.slots.register({ name: "main", key: panel, locale: panel }, (p: any) => {
+        const translate = createTranslator(p.t ?? t);
+        return (
+          <Boundary
+            t={translate}
+            report={(e) => {
+              try {
+                console.error("[herdr-workbench] render failed", e);
+              } catch {}
+            }}
+          >
+            <Workbench api={api} t={translate} />
+          </Boundary>
+        );
+      }),
     );
   };
 
@@ -176,7 +134,7 @@ export async function apply(ctx: any) {
     mountUi(
       ctx,
       new Api(() => {
-        throw Error("工作台后端接口挂载失败：" + message);
+        throw Error("Workbench backend remote mount failed: " + message);
       }),
     );
   }

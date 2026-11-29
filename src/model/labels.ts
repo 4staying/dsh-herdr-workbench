@@ -1,5 +1,6 @@
-/** Human labels for Herdr commands, kept next to the generated catalog so the
- * palette and the key help speak the same language as the rest of DSH. */
+import type { Translator } from "../i18n.ts";
+
+/** Localized human labels for Herdr commands, used by palette and key help. */
 export const commandZh: Record<string, string> = {
   "space.new": "新建空间",
   "space.close": "关闭空间",
@@ -81,13 +82,16 @@ export const commandZh: Record<string, string> = {
   "window.minimize": "最小化窗口",
   "window.maximize": "最大化窗口",
 };
-export const keySectionZh: Record<string, string> = {
-  global: "全局",
-  terminal: "终端",
-  layout: "布局",
-};
-export function sectionLabel(section: string) {
-  if (section.startsWith("layout:")) return `布局 · ${section.slice(7)}`;
+
+export function commandLabel(t: Translator, command: string, fallback: string) {
+  return t("_lang") === "zh" ? (commandZh[command] ?? fallback) : fallback;
+}
+
+export function sectionLabel(t: Translator, section: string) {
+  if (section.startsWith("layout:")) return `${t("section.layout")} · ${section.slice(7)}`;
   if (section.startsWith("mod:")) return `Mod · ${section.slice(4)}`;
-  return keySectionZh[section] ?? section;
+  if (section === "global") return t("section.global");
+  if (section === "terminal") return t("section.terminal");
+  if (section === "layout") return t("section.layout");
+  return section;
 }

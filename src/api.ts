@@ -26,7 +26,7 @@ export class Api {
    *  namespace object read before that promise settled. */
   private endpoints(): any {
     const get = this.read();
-    if (!get) throw Error("Herdr Remote 尚未挂载完成；请稍后重试");
+    if (!get) throw Error("Herdr Remote is not mounted yet; please retry shortly.");
     return get;
   }
   async call<K extends Method>(name: K, request: Input<K>): Promise<any> {

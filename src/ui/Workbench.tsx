@@ -5,6 +5,14 @@ import requestSound from "../assets/herdr/sounds/request.mp3";
 import bundledPrograms from "../assets/herdr/programs.json";
 import { Api } from "../api.ts";
 import {
+  createTranslator,
+  I18nContext,
+  machineStateLabel,
+  statusLabel,
+  type MessageKey,
+  type Translator,
+} from "../i18n.ts";
+import {
   chromeNames,
   normalizeChrome,
   panes,
@@ -68,13 +76,6 @@ import { Launcher, Machines, Palette, Settings, Updates } from "./Panels.tsx";
 import { spaceGlyph } from "./space-badge.ts";
 import css from "./workbench.css";
 
-const stateZh: Record<string, string> = {
-  working: "工作中",
-  blocked: "需要你",
-  done: "完成",
-  idle: "空闲",
-};
-
 function stored<T>(k: string, f: T): T {
   try {
     return JSON.parse(localStorage.getItem("herdr." + k) ?? "null") ?? f;
@@ -97,21 +98,26 @@ function hasRegion(r: ChromeRegion | null, id: string): boolean {
   return r.children.some((c) => hasRegion(c, id));
 }
 
-function machineState(state?: string | null) {
-  return state === "connected"
-    ? "已连接"
-    : state === "needs_login"
-      ? "需要登录"
-      : state === "offline"
-        ? "离线"
-        : (state ?? "");
-}
-
 const WorkbenchStyles = React.memo(function WorkbenchStyles() {
   return <style>{css + "\n" + XTERM_CSS}</style>;
 });
 
-export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
+export function Workbench({
+  api,
+  t: rawT,
+}: {
+  api: Api;
+  t?: ((s: string, params?: Record<string, unknown>) => string) | Translator;
+}) {
+  const t = React.useMemo(
+    () =>
+      createTranslator(
+        rawT as ((key: string, params?: Record<string, unknown>) => string) | undefined,
+      ),
+    [rawT],
+  );
+  const tRef = React.useRef(t);
+  tRef.current = t;
   const w = React.useMemo(() => new Workspace(api), [api]);
   React.useSyncExternalStore(w.subscribe, w.snapshot);
   const [id] = React.useState(() => crypto.randomUUID());
@@ -208,7 +214,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
         typeof Notification !== "undefined" &&
         Notification.permission === "granted"
       ) {
-        const alert = new Notification(`Herdr · ${n.kind}`, {
+        const alert = new Notification(`Herdr · ${statusLabel(tRef.current, n.kind)}`, {
           body: n.address,
         });
         alert.onclick = () => {
@@ -317,6 +323,13 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
   }
   const ui: Controls = {
     ask,
+    formatClosePrompt: (preview) =>
+      t("confirmClose", {
+        kind: t(`kind.${preview.kind}` as MessageKey),
+        name: preview.name,
+        targets:
+          preview.terminals.join(t("_lang") === "zh" ? "、" : ", ") || t("confirmCloseFallback"),
+      }),
     dialog: popup,
     modal: () => modal,
     dismiss,
@@ -367,7 +380,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
       persist("chrome", c);
       C(c);
       M("");
-      Msg("已备份并恢复默认布局；个人布局保留。快捷键已恢复默认。");
+      Msg(t("resetDone"));
     },
   };
   const run = async (c: string, a: Args = {}, script = false) => {
@@ -431,7 +444,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
           stream.dispose();
         }
       } catch (e) {
-        if (!life.signal.aborted) Msg("脚本通道不可用：" + txt(e));
+        if (!life.signal.aborted) Msg(tRef.current("scriptChannelUnavailable", { error: txt(e) }));
       }
     };
     void serve();
@@ -548,11 +561,11 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
       onPeek={(a) => fire("terminal.peek", { terminal: a })}
       onPathLink={async (a, path) => {
         if (a.includes("/")) {
-          Msg(`远端路径 ${a} · ${path}，未打开本机文件`);
+          Msg(t("remotePathNotOpened", { address: a, path }));
           return;
         }
         const result = await api.call("revealLocalLink", { terminal: a, path });
-        Msg(`已在文件管理器中显示 ${result.path}`);
+        Msg(t("revealedInFileManager", { path: result.path }));
       }}
       rightClick={
         rawByAddress.get(address)?.labels?.["herdr.right-click"] === "program" ? "program" : "menu"
@@ -585,7 +598,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
         >
           <button
             className="hd-grip"
-            title="拖动以交换或分屏"
+            title={t("dragToSwapOrSplit")}
             draggable={!zoom && n.movable !== false}
             onDragStart={(e) => e.dataTransfer.setData("herdr/pane", n.id)}
           >
@@ -608,25 +621,29 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
           )}
           <span className="hd-spacer" />
           {status === "working" && (
-            <span className="hd-agent-badge-working" title="工作中">
+            <span className="hd-agent-badge-working" title={t("status.working")}>
               <IconSpinner size={12} />
             </span>
           )}
-          {status === "blocked" && <span className="hd-status-pill hd-status-blocked">需要你</span>}
-          {status === "done" && <span className="hd-tab-dot" data-status="done" title="完成" />}
+          {status === "blocked" && (
+            <span className="hd-status-pill hd-status-blocked">{t("status.blocked")}</span>
+          )}
+          {status === "done" && (
+            <span className="hd-tab-dot" data-status="done" title={t("status.done")} />
+          )}
           <div className="hd-pane-tools">
             {address && (
               <>
                 <button
-                  title="向右分屏"
-                  aria-label="向右分屏"
+                  title={t("splitRight")}
+                  aria-label={t("splitRight")}
                   onClick={() => fire("pane.split", { pane: n.id, direction: "right" })}
                 >
                   <IconSplitRight size={13} />
                 </button>
                 <button
-                  title="向下分屏"
-                  aria-label="向下分屏"
+                  title={t("splitDown")}
+                  aria-label={t("splitDown")}
                   onClick={() => fire("pane.split", { pane: n.id, direction: "down" })}
                 >
                   <IconSplitDown size={13} />
@@ -634,15 +651,15 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
               </>
             )}
             <button
-              title={isZoomed ? "还原窗格" : "放大窗格"}
-              aria-label={isZoomed ? "还原窗格" : "放大窗格"}
+              title={isZoomed ? t("restorePane") : t("zoomPane")}
+              aria-label={isZoomed ? t("restorePane") : t("zoomPane")}
               onClick={() => fire("pane.zoom", { pane: n.id })}
             >
               {isZoomed ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
             </button>
             <button
-              title="窗格操作"
-              aria-label="窗格操作"
+              title={t("paneActions")}
+              aria-label={t("paneActions")}
               onClick={() =>
                 popup("menu", { address, viewer: "pane:" + n.id, pane: n.id, machine: m })
               }
@@ -657,11 +674,11 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
               <IconLayers size={20} />
             </div>
             <strong>{n.content?.mod || n.type}</strong>
-            <p>原布局内容已保留；不执行 Herdr Mod。</p>
+            <p>{t("modRetained")}</p>
           </div>
         ) : !online ? (
           <div className="hd-empty hd-empty-compact">
-            <p>连接中断 · 终端仍在 core 中运行</p>
+            <p>{t("connectionInterrupted")}</p>
           </div>
         ) : (
           terminal(address, n)
@@ -711,7 +728,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
             onClick={() => setSpacesFolded((v) => !v)}
           >
             {spacesFolded ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
-            <b>空间</b>
+            <b>{t("spaces")}</b>
             {totalSpaces > 0 && <small className="hd-section-count">{totalSpaces}</small>}
           </button>
           <button
@@ -725,8 +742,8 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
           </button>
           <button
             className="hd-mini-icon-btn"
-            title="缩为图标窄栏"
-            aria-label="缩为图标窄栏"
+            title={t("collapseToRail")}
+            aria-label={t("collapseToRail")}
             onClick={() => setSidebarMode("rail")}
           >
             <IconChevronsLeft size={13} />
@@ -763,7 +780,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
                       />
                       <span className="hd-machine-label">{machine || t("local")}</span>
                       {machine && info?.state !== "connected" && (
-                        <small>{machineState(info?.state)}</small>
+                        <small>{machineStateLabel(t, info?.state)}</small>
                       )}
                       {isFolded && machineSpaces.length > 0 && (
                         <small className="hd-section-count">{machineSpaces.length}</small>
@@ -771,8 +788,8 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
                       {machine && info?.keeps_running_after_logout === false && (
                         <span
                           className="hd-machine-warn"
-                          title="登出后进程可能停止；请管理员启用 loginctl linger"
-                          aria-label="此机可能在登出后停止进程"
+                          title={t("machine.lingerWarn")}
+                          aria-label={t("machine.lingerAria")}
                         >
                           <IconAlert size={11} />
                         </span>
@@ -844,8 +861,8 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
                             <span
                               className="hd-tab-dot"
                               data-status={status}
-                              title={stateZh[status] ?? status}
-                              aria-label={`Space has an agent ${status}`}
+                              title={statusLabel(t, status)}
+                              aria-label={t("spaceHasAgent", { status: statusLabel(t, status) })}
                             />
                           )}
                         </div>
@@ -854,7 +871,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
                   {info?.state === "needs_login" && (
                     <button className="hd-login-pill" onClick={() => popup("machines")}>
                       <IconAlert size={12} />
-                      <span>需要登录 · 查看指引</span>
+                      <span>{t("machine.needsLoginGuide")}</span>
                     </button>
                   )}
                 </div>
@@ -872,8 +889,8 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
       <div className="hd-rail-bar">
         <button
           className="hd-rail-btn"
-          title="展开侧栏"
-          aria-label="展开侧栏"
+          title={t("expandSidebar")}
+          aria-label={t("expandSidebar")}
           onClick={() => setSidebarMode("open")}
         >
           <IconChevronsRight size={14} />
@@ -894,7 +911,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
                       key={sp.id}
                       className="hd-rail-space"
                       data-active={active ? "true" : undefined}
-                      title={`${machine || t("local")} / ${name}（${sp.tabs.length}）`}
+                      title={`${machine || t("local")} / ${name} (${sp.tabs.length})`}
                       aria-label={name}
                       aria-pressed={active}
                       onClick={() => {
@@ -932,10 +949,10 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
             className={`hd-rail-agent-badge${termIndex.blocked ? " hd-urgent" : ""}`}
             title={
               termIndex.blocked
-                ? `${termIndex.blocked} 个代理需要你`
+                ? t("railBlockedCount", { count: termIndex.blocked })
                 : termIndex.working
-                  ? `${termIndex.working} 个代理工作中`
-                  : `${termIndex.agents} 个代理`
+                  ? t("railWorkingCount", { count: termIndex.working })
+                  : t("railAgentsCount", { count: termIndex.agents })
             }
             onClick={() => {
               if (termIndex.urgentAddress)
@@ -961,7 +978,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
   function tabs() {
     const settledCount = s?.tabs.filter((x) => v.tabs[x.id]?.settled).length ?? 0;
     return (
-      <nav className="hd-tabs" aria-label="Tabs">
+      <nav className="hd-tabs" aria-label={t("tabsAria")}>
         {s?.tabs
           .filter((x) => !v.tabs[x.id]?.settled)
           .map((x) => {
@@ -1003,22 +1020,22 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
                       s.tabs.indexOf(x) + 1}
                   </span>
                   {status === "working" ? (
-                    <span className="hd-agent-badge-working" title="工作中">
+                    <span className="hd-agent-badge-working" title={t("status.working")}>
                       <IconSpinner size={11} />
                     </span>
                   ) : status && ["blocked", "done"].includes(status) ? (
                     <span
                       className="hd-tab-dot"
                       data-status={status}
-                      title={stateZh[status] ?? status}
-                      aria-label={`Agent ${status}`}
+                      title={statusLabel(t, status)}
+                      aria-label={t("tabHasAgent", { status: statusLabel(t, status) })}
                     />
                   ) : null}
                 </button>
                 <button
                   className="hd-tab-close"
-                  aria-label="关闭标签页"
-                  title="关闭标签页"
+                  aria-label={t("closeTab")}
+                  title={t("closeTab")}
                   onClick={(e) => {
                     e.stopPropagation();
                     fire("tab.close", { id: x.id });
@@ -1040,7 +1057,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
         </button>
         {settledCount > 0 && (
           <button className="hd-tab-settled" onClick={() => popup("picker")}>
-            已收起 · {settledCount}
+            {t("settledCount", { count: settledCount })}
           </button>
         )}
       </nav>
@@ -1074,7 +1091,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
         <span className="hd-status-tab">{tab?.name || p?.content?.terminal || "—"}</span>
       </span>
       <span className="hd-status-counts">
-        {w.terms.length} 终端 · {termIndex.agents} 代理
+        {t("statusCounts", { terms: w.terms.length, agents: termIndex.agents })}
       </span>
       <span className="hd-spacer" />
       <button
@@ -1157,8 +1174,8 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
             className="hd-sidebar-resizer"
             role="separator"
             aria-orientation="vertical"
-            aria-label="调整侧栏宽度"
-            title="拖动调整宽度，拉窄可缩为图标栏"
+            aria-label={t("resizeSidebar")}
+            title={t("resizeSidebarHint")}
             onPointerDown={startResize}
             onDoubleClick={() => setSidebarWidth(238)}
           />
@@ -1184,7 +1201,9 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
         <div className="hd-status hd-status-inline">{statusBarContent}</div>
       ) : r.kind === "placeholder" ? (
         <div className="hd-placeholder">
-          <small>{r.node.content?.mod || r.id} · 保留布局</small>
+          <small>
+            {r.node.content?.mod || r.id} · {t("retainedLayout")}
+          </small>
         </div>
       ) : (
         r.children.map(region)
@@ -1255,8 +1274,7 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
             onClick={() => {
               M("");
               if (modal === "menu" && (c === "terminal.copy" || c === "terminal.paste")) {
-                if (!viewerCommands.current.get(detail.viewer)?.(c))
-                  Msg("该终端没有可执行的剪贴板操作");
+                if (!viewerCommands.current.get(detail.viewer)?.(c)) Msg(t("noClipboardAction"));
                 return;
               }
               fire(c, args);
@@ -1297,363 +1315,377 @@ export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
         : "md";
 
   return (
-    <section
-      className="hd-work"
-      ref={root}
-      aria-label={t("name")}
-      onKeyDown={(e) => {
-        if (
-          e.defaultPrevented ||
-          e.nativeEvent.isComposing ||
-          modal ||
-          question ||
-          e.target instanceof HTMLInputElement ||
-          e.target instanceof HTMLTextAreaElement ||
-          e.target instanceof HTMLSelectElement
-        )
-          return;
-        if (e.key === "Escape" && peek) {
-          e.preventDefault();
-          dismiss();
-          return;
-        }
-        if (shortcut(e.nativeEvent) === "handled") {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }}
-    >
-      <WorkbenchStyles />
-      <header className="hd-top">
-        <div
-          className="hd-brand"
-          data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
-        >
-          {online && (
-            <button
-              className="hd-icon-button hd-sidebar-toggle"
-              aria-label={sidebarMode === "hidden" ? "展开侧栏" : "隐藏侧栏"}
-              title={sidebarMode === "hidden" ? "展开侧栏" : "隐藏侧栏（全宽终端）"}
-              aria-pressed={sidebarMode !== "hidden"}
-              onClick={toggleSidebarVisibility}
-            >
-              <IconPanelLeft size={16} />
-            </button>
-          )}
-          <strong className="hd-brand-title">{t("name")}</strong>
-          <span
-            className={"hd-state-pill hd-state-" + w.phase}
-            title={t(w.phase)}
-            aria-label={t(w.phase)}
+    <I18nContext.Provider value={t}>
+      <section
+        className="hd-work"
+        ref={root}
+        aria-label={t("name")}
+        onKeyDown={(e) => {
+          if (
+            e.defaultPrevented ||
+            e.nativeEvent.isComposing ||
+            modal ||
+            question ||
+            e.target instanceof HTMLInputElement ||
+            e.target instanceof HTMLTextAreaElement ||
+            e.target instanceof HTMLSelectElement
+          )
+            return;
+          if (e.key === "Escape" && peek) {
+            e.preventDefault();
+            dismiss();
+            return;
+          }
+          if (shortcut(e.nativeEvent) === "handled") {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+      >
+        <WorkbenchStyles />
+        <header className="hd-top">
+          <div
+            className="hd-brand"
+            data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
           >
-            <span className="hd-state-label">{t(w.phase)}</span>
-          </span>
-          {online && sidebarMode !== "open" && s && (
-            <button
-              className="hd-top-space-pill"
-              title="切换空间或标签页"
-              onClick={() => popup("picker")}
-            >
-              <IconFolder size={14} />
-              <span>{spaceName(s)}</span>
-              <IconChevronDown size={12} />
-            </button>
-          )}
-          {online &&
-            sidebarMode === "hidden" &&
-            (termIndex.blocked > 0 || termIndex.working > 0) && (
+            {online && (
               <button
-                className={`hd-top-agent-pill${termIndex.blocked ? " hd-urgent" : ""}`}
-                onClick={() => {
-                  if (termIndex.urgentAddress)
-                    fire("agent.focus", { terminal: termIndex.urgentAddress });
-                  else setSidebarMode("open");
-                }}
+                className="hd-icon-button hd-sidebar-toggle"
+                aria-label={sidebarMode === "hidden" ? t("expandSidebar") : t("hideSidebar")}
+                title={sidebarMode === "hidden" ? t("expandSidebar") : t("hideSidebarFull")}
+                aria-pressed={sidebarMode !== "hidden"}
+                onClick={toggleSidebarVisibility}
               >
-                {termIndex.blocked > 0 ? (
-                  <span>需要你 · {termIndex.blocked}</span>
-                ) : (
-                  <>
-                    <IconSpinner size={11} />
-                    <span>工作中 · {termIndex.working}</span>
-                  </>
-                )}
+                <IconPanelLeft size={16} />
               </button>
             )}
-        </div>
-        <div className="hd-actions">
-          {online && (
+            <strong className="hd-brand-title">{t("name")}</strong>
+            <span
+              className={"hd-state-pill hd-state-" + w.phase}
+              title={t(w.phase)}
+              aria-label={t(w.phase)}
+            >
+              <span className="hd-state-label">{t(w.phase)}</span>
+            </span>
+            {online && sidebarMode !== "open" && s && (
+              <button
+                className="hd-top-space-pill"
+                title={t("switchSpaceOrTab")}
+                onClick={() => popup("picker")}
+              >
+                <IconFolder size={14} />
+                <span>{spaceName(s)}</span>
+                <IconChevronDown size={12} />
+              </button>
+            )}
+            {online &&
+              sidebarMode === "hidden" &&
+              (termIndex.blocked > 0 || termIndex.working > 0) && (
+                <button
+                  className={`hd-top-agent-pill${termIndex.blocked ? " hd-urgent" : ""}`}
+                  onClick={() => {
+                    if (termIndex.urgentAddress)
+                      fire("agent.focus", { terminal: termIndex.urgentAddress });
+                    else setSidebarMode("open");
+                  }}
+                >
+                  {termIndex.blocked > 0 ? (
+                    <span>{t("urgentBlockedCount", { count: termIndex.blocked })}</span>
+                  ) : (
+                    <>
+                      <IconSpinner size={11} />
+                      <span>{t("urgentWorkingCount", { count: termIndex.working })}</span>
+                    </>
+                  )}
+                </button>
+              )}
+          </div>
+          <div className="hd-actions">
+            {online && (
+              <button
+                className="hd-icon-button"
+                aria-label={t("jumpSpaceOrTab")}
+                title={t("jumpSpaceOrTab")}
+                onClick={() => popup("picker")}
+              >
+                <IconSearch size={15} />
+              </button>
+            )}
             <button
               className="hd-icon-button"
-              aria-label="跳转空间或标签页"
-              title="跳转空间或标签页"
-              onClick={() => popup("picker")}
+              aria-label={t("commands")}
+              title={t("commands")}
+              onClick={() => popup("app.palette")}
             >
-              <IconSearch size={15} />
+              <IconCommand size={15} />
             </button>
-          )}
-          <button
-            className="hd-icon-button"
-            aria-label={t("commands")}
-            title={t("commands")}
-            onClick={() => popup("app.palette")}
-          >
-            <IconCommand size={15} />
-          </button>
-          <button
-            className="hd-icon-button"
-            aria-label={t("machines")}
-            title={t("machines")}
-            disabled={!online}
-            onClick={() => popup("machines")}
-          >
-            <IconServer size={15} />
-          </button>
-          <button
-            className="hd-icon-button"
-            aria-label={t("settings")}
-            title={t("settings")}
-            onClick={() => popup("app.settings")}
-          >
-            <IconGear size={15} />
-            {hasUnseenNotes && (
-              <span className="hd-dot" title="有新版本说明" aria-label="有新版本说明" />
+            <button
+              className="hd-icon-button"
+              aria-label={t("machines")}
+              title={t("machines")}
+              disabled={!online}
+              onClick={() => popup("machines")}
+            >
+              <IconServer size={15} />
+            </button>
+            <button
+              className="hd-icon-button"
+              aria-label={t("settings")}
+              title={t("settings")}
+              onClick={() => popup("app.settings")}
+            >
+              <IconGear size={15} />
+              {hasUnseenNotes && (
+                <span
+                  className="hd-dot"
+                  title={t("unseenNotesHint")}
+                  aria-label={t("unseenNotesHint")}
+                />
+              )}
+            </button>
+          </div>
+        </header>
+        {w.error && (
+          <div className="hd-error" role="alert">
+            <IconAlert size={15} className="hd-error-icon" />
+            <span>
+              {w.phase === "off" ? t("connectIncomplete") : ""}
+              {w.error}
+            </span>
+            {w.phase === "off" && (
+              <button className="hd-error-retry" onClick={start}>
+                {t("retryConnect")}
+              </button>
             )}
-          </button>
-        </div>
-      </header>
-      {w.error && (
-        <div className="hd-error" role="alert">
-          <IconAlert size={15} className="hd-error-icon" />
-          <span>
-            {w.phase === "off" ? "连接未完成：" : ""}
-            {w.error}
-          </span>
-          {w.phase === "off" && (
-            <button className="hd-error-retry" onClick={start}>
-              重试连接
-            </button>
-          )}
-          <button
-            className="hd-icon-btn"
-            aria-label="关闭错误"
-            onClick={() => {
-              w.error = "";
-              w.changed();
-            }}
-          >
-            <IconClose size={13} />
-          </button>
-        </div>
-      )}
-      {msg && (
-        <div className="hd-message" role="status">
-          <span>{msg}</span>
-          <span className="hd-spacer" />
-          <button className="hd-icon-btn" aria-label="关闭提示" onClick={() => Msg("")}>
-            <IconClose size={13} />
-          </button>
-        </div>
-      )}
-      {w.phase === "off" ? (
-        <div className="hd-welcome-stage">
-          <div className="hd-empty hd-welcome">
-            <div className="hd-emblem hd-emblem-hero">
-              <IconWorkbench size={26} />
-            </div>
-            <h2>{t("connectTitle")}</h2>
-            <p>{t("connectHint")}</p>
-            <div className="hd-empty-actions">
-              <button className="hd-primary hd-btn-lg" onClick={start}>
-                {t("connect")}
-              </button>
-              <button className="hd-outline hd-btn-lg" onClick={() => popup("app.welcome")}>
-                快速入门
-              </button>
-            </div>
-            <div className="hd-welcome-facts">
-              <div>
-                <strong>附着既有 core</strong>
-                <span>通过官方 hc 接回已有终端，不另启服务</span>
-              </div>
-              <div>
-                <strong>离开不中断任务</strong>
-                <span>切换面板或断开仅分离视图，保留运行中进程</span>
-              </div>
-              <div>
-                <strong>多端布局同步</strong>
-                <span>Space、Tab 与分屏和原版客户端实时互通</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <>
-          <main className="hd-composition" style={{ zoom: prefs.zoom }}>
-            {composition && region(composition)}
-          </main>
-          {!inlineStatus && <footer className="hd-status">{statusBarContent}</footer>}
-        </>
-      )}
-      {peek && online && (
-        <>
-          <div
-            className="hd-peek-scrim"
-            onClick={() => w.view({ type: "terminal.peek", terminal: null })}
-          />
-          <div className="hd-peek" role="region" aria-label="终端预览">
-            <PeekBar
-              terminal={peek}
-              onAction={action}
-              onClose={() => w.view({ type: "terminal.peek", terminal: null })}
-              canKeep={w.doc(where(peek.address)[0]).spaces.length > 0}
-            />
-            {terminal(peek.address, undefined, true)}
-          </div>
-        </>
-      )}
-      {toasts.length > 0 && (
-        <div className="hd-toasts" aria-label="Notifications">
-          {toasts.map((toast) => (
-            <div className="hd-toast" role="status" key={toast.id}>
-              <span className="hd-tab-dot" data-status={toast.kind} aria-hidden="true" />
-              <button
-                className="hd-toast-main"
-                onClick={() => {
-                  fire("agent.focus", { terminal: toast.address });
-                  setToasts((prev) => dismissToast(prev, toast.id));
-                }}
-              >
-                <strong>{toast.address}</strong>
-                <span>{stateZh[toast.kind] ?? toast.kind}</span>
-              </button>
-              <button
-                className="hd-toast-close"
-                aria-label="关闭通知"
-                onClick={() => setToasts((prev) => dismissToast(prev, toast.id))}
-              >
-                <IconClose size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {modal && (
-        <Modal
-          size={modalSize}
-          title={
-            {
-              "app.settings": t("settings"),
-              "app.palette": t("commands"),
-              launch: t("newTerminal"),
-              machines: t("machines"),
-              picker: "空间 / 标签页",
-              menu: "窗格 · " + (detail.address || detail.pane),
-              "app.welcome": "快速入门",
-              "app.whats_new": "更新说明",
-              "app.help": "快捷键",
-              "app.feedback": "反馈",
-              updates: "Herdr core 更新",
-              "space-menu": "空间 · " + detail.id,
-              "tab-menu": "标签页 · " + detail.id,
-            }[modal] ?? modal
-          }
-          close={() => M("")}
-        >
-          {modal === "launch" ? (
-            <Launcher w={w} kind={detail.kind} close={() => M("")} />
-          ) : modal === "machines" ? (
-            <Machines w={w} ask={ask} />
-          ) : modal === "app.settings" ? (
-            <>
-              <Settings prefs={prefs} set={setPrefs} section={detail.section} />
-              <footer className="hd-settings-footer">
-                <button className="hd-ghost" onClick={() => popup("app.whats_new")}>
-                  更新说明
-                  {hasUnseenNotes && <span className="hd-foot-dot" />}
-                </button>
-                <button className="hd-ghost" onClick={() => popup("updates")}>
-                  检查更新
-                </button>
-                <button className="hd-ghost" onClick={() => popup("app.help")}>
-                  快捷键
-                </button>
-              </footer>
-            </>
-          ) : modal === "updates" ? (
-            <Updates w={w} auto={detail.auto} />
-          ) : modal === "app.palette" ? (
-            <Palette
-              keys={prefs.keys}
-              run={async (c, a) => {
-                await run(c, a);
-                M("");
+            <button
+              className="hd-icon-btn"
+              aria-label={t("dismissError")}
+              onClick={() => {
+                w.error = "";
+                w.changed();
               }}
+            >
+              <IconClose size={13} />
+            </button>
+          </div>
+        )}
+        {msg && (
+          <div className="hd-message" role="status">
+            <span>{msg}</span>
+            <span className="hd-spacer" />
+            <button
+              className="hd-icon-btn"
+              aria-label={t("dismissMessage")}
+              onClick={() => Msg("")}
+            >
+              <IconClose size={13} />
+            </button>
+          </div>
+        )}
+        {w.phase === "off" ? (
+          <div className="hd-welcome-stage">
+            <div className="hd-empty hd-welcome">
+              <div className="hd-emblem hd-emblem-hero">
+                <IconWorkbench size={26} />
+              </div>
+              <h2>{t("connectTitle")}</h2>
+              <p>{t("connectHint")}</p>
+              <div className="hd-empty-actions">
+                <button className="hd-primary hd-btn-lg" onClick={start}>
+                  {t("connect")}
+                </button>
+                <button className="hd-outline hd-btn-lg" onClick={() => popup("app.welcome")}>
+                  {t("quickStart")}
+                </button>
+              </div>
+              <div className="hd-welcome-facts">
+                <div>
+                  <strong>{t("welcomeFact1Title")}</strong>
+                  <span>{t("welcomeFact1Desc")}</span>
+                </div>
+                <div>
+                  <strong>{t("welcomeFact2Title")}</strong>
+                  <span>{t("welcomeFact2Desc")}</span>
+                </div>
+                <div>
+                  <strong>{t("welcomeFact3Title")}</strong>
+                  <span>{t("welcomeFact3Desc")}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <main className="hd-composition" style={{ zoom: prefs.zoom }}>
+              {composition && region(composition)}
+            </main>
+            {!inlineStatus && <footer className="hd-status">{statusBarContent}</footer>}
+          </>
+        )}
+        {peek && online && (
+          <>
+            <div
+              className="hd-peek-scrim"
+              onClick={() => w.view({ type: "terminal.peek", terminal: null })}
             />
-          ) : modal === "picker" ? (
-            <Picker items={picker} />
-          ) : modal === "menu" ? (
-            options([
-              ["查找", "terminal.search", { terminal: detail.address }],
-              ["复制选区", "terminal.copy"],
-              ["粘贴", "terminal.paste"],
-              ["全选", "terminal.select_all", { terminal: detail.address }],
-              ["清除选区", "terminal.clear_selection", { terminal: detail.address }],
-              ["向右分屏", "pane.split", { pane: detail.pane, direction: "right" }],
-              ["向下分屏", "pane.split", { pane: detail.pane, direction: "down" }],
-              ["放大 / 还原", "pane.zoom", { pane: detail.pane }],
-              ["重命名", "pane.rename", { pane: detail.pane }],
-              ["收起到侧栏（保持运行）", "terminal.park", { terminal: detail.address }],
-              ["关闭并结束终端", "pane.close", { pane: detail.pane }],
-            ])
-          ) : modal === "space-menu" || modal === "tab-menu" ? (
-            options([
-              [
-                t("rename"),
-                modal === "space-menu" ? "space.rename" : "tab.rename",
-                { id: detail.id },
-              ],
-              ...(modal === "tab-menu"
-                ? [
-                    ["新建标签页", "tab.new", { space: s?.id }] as [string, string, Args],
-                    ["收起（保持运行）", "tab.settle", { id: detail.id }] as [string, string, Args],
-                  ]
-                : []),
-              [
-                "关闭并结束终端",
-                modal === "space-menu" ? "space.close" : "tab.close",
-                { id: detail.id },
-              ],
-            ])
-          ) : modal === "app.help" ? (
-            <KeyHelp keys={prefs.keys} />
-          ) : modal === "app.feedback" ? (
-            <Feedback
-              message={detail.message}
-              from={detail.from}
-              layout={chrome.name}
-              core={w.hello?.version}
-            />
-          ) : modal === "app.whats_new" ? (
-            <Notes versions={notes} />
-          ) : (
-            <Welcome
-              connected={online}
-              connect={start}
-              launch={() => popup("launch", { kind: "space" })}
-              machines={() => popup("machines")}
-            />
-          )}
-        </Modal>
-      )}
-      {question && (
-        <Prompt
-          key={question.text}
-          text={question.text}
-          initial={question.value}
-          answer={question.answer}
-        />
-      )}
-    </section>
+            <div className="hd-peek" role="region" aria-label={t("terminalPreview")}>
+              <PeekBar
+                terminal={peek}
+                onAction={action}
+                onClose={() => w.view({ type: "terminal.peek", terminal: null })}
+                canKeep={w.doc(where(peek.address)[0]).spaces.length > 0}
+              />
+              {terminal(peek.address, undefined, true)}
+            </div>
+          </>
+        )}
+        {toasts.length > 0 && (
+          <div className="hd-toasts" aria-label={t("notifications")}>
+            {toasts.map((toast) => (
+              <div className="hd-toast" role="status" key={toast.id}>
+                <span className="hd-tab-dot" data-status={toast.kind} aria-hidden="true" />
+                <button
+                  className="hd-toast-main"
+                  onClick={() => {
+                    fire("agent.focus", { terminal: toast.address });
+                    setToasts((prev) => dismissToast(prev, toast.id));
+                  }}
+                >
+                  <strong>{toast.address}</strong>
+                  <span>{statusLabel(t, toast.kind)}</span>
+                </button>
+                <button
+                  className="hd-toast-close"
+                  aria-label={t("dismissNotice")}
+                  onClick={() => setToasts((prev) => dismissToast(prev, toast.id))}
+                >
+                  <IconClose size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {modal && (
+          <Modal
+            size={modalSize}
+            title={
+              {
+                "app.settings": t("settings"),
+                "app.palette": t("commands"),
+                launch: t("newTerminal"),
+                machines: t("machines"),
+                picker: t("modal.picker"),
+                menu: t("modal.pane", { target: String(detail.address || detail.pane) }),
+                "app.welcome": t("modal.welcome"),
+                "app.whats_new": t("modal.whatsNew"),
+                "app.help": t("modal.help"),
+                "app.feedback": t("modal.feedback"),
+                updates: t("modal.updates"),
+                "space-menu": t("modal.space", { id: String(detail.id) }),
+                "tab-menu": t("modal.tab", { id: String(detail.id) }),
+              }[modal] ?? modal
+            }
+            close={() => M("")}
+          >
+            {modal === "launch" ? (
+              <Launcher w={w} kind={detail.kind} close={() => M("")} />
+            ) : modal === "machines" ? (
+              <Machines w={w} ask={ask} />
+            ) : modal === "app.settings" ? (
+              <>
+                <Settings prefs={prefs} set={setPrefs} section={detail.section} />
+                <footer className="hd-settings-footer">
+                  <button className="hd-ghost" onClick={() => popup("app.whats_new")}>
+                    {t("releaseNotes")}
+                    {hasUnseenNotes && <span className="hd-foot-dot" />}
+                  </button>
+                  <button className="hd-ghost" onClick={() => popup("updates")}>
+                    {t("checkUpdates")}
+                  </button>
+                  <button className="hd-ghost" onClick={() => popup("app.help")}>
+                    {t("shortcuts")}
+                  </button>
+                </footer>
+              </>
+            ) : modal === "updates" ? (
+              <Updates w={w} auto={detail.auto} />
+            ) : modal === "app.palette" ? (
+              <Palette
+                keys={prefs.keys}
+                run={async (c, a) => {
+                  await run(c, a);
+                  M("");
+                }}
+              />
+            ) : modal === "picker" ? (
+              <Picker items={picker} />
+            ) : modal === "menu" ? (
+              options([
+                [t("termFind"), "terminal.search", { terminal: detail.address }],
+                [t("termCopySelection"), "terminal.copy"],
+                [t("termPaste"), "terminal.paste"],
+                [t("termSelectAll"), "terminal.select_all", { terminal: detail.address }],
+                [t("termClearSelection"), "terminal.clear_selection", { terminal: detail.address }],
+                [t("splitRight"), "pane.split", { pane: detail.pane, direction: "right" }],
+                [t("splitDown"), "pane.split", { pane: detail.pane, direction: "down" }],
+                [t("zoomOrRestore"), "pane.zoom", { pane: detail.pane }],
+                [t("rename"), "pane.rename", { pane: detail.pane }],
+                [t("parkKeepRunning"), "terminal.park", { terminal: detail.address }],
+                [t("closeAndKill"), "pane.close", { pane: detail.pane }],
+              ])
+            ) : modal === "space-menu" || modal === "tab-menu" ? (
+              options([
+                [
+                  t("rename"),
+                  modal === "space-menu" ? "space.rename" : "tab.rename",
+                  { id: detail.id },
+                ],
+                ...(modal === "tab-menu"
+                  ? [
+                      [t("newTab"), "tab.new", { space: s?.id }] as [string, string, Args],
+                      [t("settleKeepRunning"), "tab.settle", { id: detail.id }] as [
+                        string,
+                        string,
+                        Args,
+                      ],
+                    ]
+                  : []),
+                [
+                  t("closeAndKill"),
+                  modal === "space-menu" ? "space.close" : "tab.close",
+                  { id: detail.id },
+                ],
+              ])
+            ) : modal === "app.help" ? (
+              <KeyHelp keys={prefs.keys} />
+            ) : modal === "app.feedback" ? (
+              <Feedback
+                message={detail.message}
+                from={detail.from}
+                layout={chrome.name}
+                core={w.hello?.version}
+              />
+            ) : modal === "app.whats_new" ? (
+              <Notes versions={notes} />
+            ) : (
+              <Welcome
+                connected={online}
+                connect={start}
+                launch={() => popup("launch", { kind: "space" })}
+                machines={() => popup("machines")}
+              />
+            )}
+          </Modal>
+        )}
+        {question && (
+          <Prompt
+            key={question.text}
+            text={question.text}
+            initial={question.value}
+            answer={question.answer}
+          />
+        )}
+      </section>
+    </I18nContext.Provider>
   );
 }

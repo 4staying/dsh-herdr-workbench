@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useT } from "../i18n.ts";
 import { IconClose } from "./Icons.tsx";
 
 export function Modal({
@@ -12,6 +13,7 @@ export function Modal({
   close: () => void;
   size?: "sm" | "md" | "lg";
 }) {
+  const t = useT();
   const ref = React.useRef<HTMLDialogElement>(null);
   React.useEffect(() => {
     const el = ref.current!;
@@ -33,7 +35,12 @@ export function Modal({
     >
       <header className="hd-dialog-header">
         <strong>{title}</strong>
-        <button className="hd-icon-btn" onClick={close} aria-label="关闭对话框" title="关闭">
+        <button
+          className="hd-icon-btn"
+          onClick={close}
+          aria-label={t("closeDialog")}
+          title={t("close")}
+        >
           <IconClose size={15} />
         </button>
       </header>
@@ -51,10 +58,15 @@ export function Prompt({
   initial?: string;
   answer: (v: string | null) => void;
 }) {
+  const t = useT();
   const [s, set] = React.useState(initial ?? "");
   const isConfirm = initial === undefined;
   return (
-    <Modal size="sm" title={isConfirm ? "确认操作" : "重命名"} close={() => answer(null)}>
+    <Modal
+      size="sm"
+      title={isConfirm ? t("confirmAction") : t("rename")}
+      close={() => answer(null)}
+    >
       <form
         className="hd-prompt-form"
         onSubmit={(e) => {
@@ -73,9 +85,9 @@ export function Prompt({
         )}
         <footer className="hd-dialog-footer">
           <button type="button" autoFocus={isConfirm} onClick={() => answer(null)}>
-            取消
+            {t("cancel")}
           </button>
-          <button className={isConfirm ? "hd-danger" : "hd-primary"}>确认</button>
+          <button className={isConfirm ? "hd-danger" : "hd-primary"}>{t("confirm")}</button>
         </footer>
       </form>
     </Modal>

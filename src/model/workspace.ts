@@ -315,7 +315,7 @@ export class Workspace {
           // $mount/transport faults are local and say nothing about the core.
           const detail = reason(e);
           this.error = /Herdr Remote|endpoints\b/.test(detail)
-            ? "工作台的后端接口尚未就绪，请刷新页面后再试。"
+            ? "Workbench backend remote is not ready yet; please reload the page and retry."
             : detail;
           this.changed();
           break;
@@ -566,18 +566,23 @@ export class Workspace {
     type: "space.close" | "tab.close" | "pane.close",
     id: string,
     confirmed: boolean,
-    ask: (msg: string) => Promise<boolean>,
+    ask: (
+      msg: string,
+      preview?: { kind: "pane" | "tab" | "space"; name: string; terminals: string[] },
+    ) => Promise<boolean>,
     m = this.machine,
   ) {
     this.ready(m);
     const guard = this.placement(m).current,
       expected = closePreview(this.doc(m), { type, id });
     if (expected.disabled) throw Error("This pane cannot be closed");
+    const qualified = expected.terminals.map((a) => qualify(a, m));
     if (
       expected.requiresConfirmation &&
       !confirmed &&
       !(await ask(
-        `关闭 ${expected.kind}「${expected.name}」？将结束 ${expected.terminals.map((a) => qualify(a, m)).join("、") || "其中的工作区"}。`,
+        `Close ${expected.kind} "${expected.name}"? This will terminate ${qualified.join(", ") || "its workspace"}.`,
+        { kind: expected.kind, name: expected.name, terminals: qualified },
       ))
     )
       return { cancelled: true };

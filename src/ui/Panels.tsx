@@ -1,7 +1,8 @@
 import * as React from "react";
 import programs from "../assets/herdr/programs.json" with { type: "json" };
+import { machineStateLabel, useT, type MessageKey } from "../i18n.ts";
 import { parseKeys, type Keymap } from "../model/keymap.ts";
-import { commandZh } from "../model/labels.ts";
+import { commandLabel } from "../model/labels.ts";
 import { paletteEntries, type PaletteEntry } from "../model/palette.ts";
 import type { Prefs } from "../model/prefs.ts";
 import { versionCompare } from "../model/version.ts";
@@ -15,16 +16,16 @@ export { Modal, Prompt } from "./Modal.tsx";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const paletteGroupZh: Record<string, string> = {
-  App: "应用",
-  Space: "空间",
-  Tab: "标签页",
-  Pane: "窗格",
-  Terminal: "终端",
-  Agent: "代理",
-  Layout: "布局",
-  Other: "其他",
-};
+const PALETTE_GROUPS = new Set([
+  "App",
+  "Space",
+  "Tab",
+  "Pane",
+  "Terminal",
+  "Agent",
+  "Layout",
+  "Other",
+]);
 
 export function Launcher({
   w,
@@ -126,6 +127,7 @@ export function Palette({
   run: (c: string, a: Record<string, unknown>) => Promise<any>;
   keys: Keymap;
 }) {
+  const t = useT();
   const [q, setQ] = React.useState(""),
     [selected, S] = React.useState(""),
     [form, F] = React.useState<string | null>(null),
@@ -221,7 +223,7 @@ export function Palette({
       aria-pressed={selected === entry.command}
       onClick={() => choose(entry)}
     >
-      <strong>{commandZh[entry.command] ?? entry.title}</strong>
+      <strong>{commandLabel(t, entry.command, entry.title)}</strong>
       <small className="hd-mono-muted">{entry.command}</small>
       {entry.hint && <kbd>{entry.hint}</kbd>}
       {group && <small className="hd-muted">{group}</small>}
@@ -234,8 +236,8 @@ export function Palette({
         <input
           type="search"
           autoFocus
-          aria-label="搜索命令"
-          placeholder="搜索命令…"
+          aria-label={t("searchCommands")}
+          placeholder={t("searchCommandsPlaceholder")}
           value={q}
           onKeyDown={onKey}
           onChange={(e) => {
@@ -247,7 +249,7 @@ export function Palette({
       {form && current ? (
         <form className="hd-stack" onSubmit={submit}>
           <div className="hd-section-head">
-            <h3>{commandZh[current.command] ?? current.title}</h3>
+            <h3>{commandLabel(t, current.command, current.title)}</h3>
             <code className="hd-mono-tag">{current.command}</code>
           </div>
           <p className="hd-desc">{current.about}</p>
@@ -263,29 +265,33 @@ export function Palette({
           ))}
           {current.args.some((name) => !current.required.includes(name)) && (
             <details className="hd-details">
-              <summary>可选参数（JSON）</summary>
+              <summary>{t("optionalArgsJson")}</summary>
               <textarea rows={5} value={advanced} onChange={(e) => A(e.target.value)} />
             </details>
           )}
           <footer className="hd-dialog-footer">
             <button type="button" onClick={() => F(null)}>
-              返回
+              {t("back")}
             </button>
-            <button className="hd-primary">运行</button>
+            <button className="hd-primary">{t("run")}</button>
           </footer>
         </form>
       ) : (
-        <div className="hd-scroll-list" role="listbox" aria-label="命令">
-          {!rows.length && <p className="hd-empty-inline">没有匹配项。</p>}
+        <div className="hd-scroll-list" role="listbox" aria-label={t("commands")}>
+          {!rows.length && <p className="hd-empty-inline">{t("noMatches")}</p>}
           {results.recent.length > 0 && (
             <section className="hd-list-group">
-              <h4>最近使用</h4>
+              <h4>{t("recent")}</h4>
               {results.recent.map((entry) => row(entry))}
             </section>
           )}
           {results.groups.map((group) => (
             <section key={group.name} className="hd-list-group">
-              <h4>{paletteGroupZh[group.name] ?? group.name}</h4>
+              <h4>
+                {PALETTE_GROUPS.has(group.name)
+                  ? t(`palette.${group.name}` as MessageKey)
+                  : group.name}
+              </h4>
               {group.entries.map((entry) => row(entry))}
             </section>
           ))}
@@ -307,6 +313,7 @@ export function Machines({
   w: Workspace;
   ask: (q: string, v?: string) => Promise<string | null>;
 }) {
+  const t = useT();
   const [target, T] = React.useState(""),
     [out, report] = React.useState(""),
     [busy, B] = React.useState(false),
@@ -324,7 +331,7 @@ export function Machines({
   const run = async (fn: () => Promise<any>, msg: string | ((r: any) => string)) => {
     if (busy) return;
     B(true);
-    report("处理中…");
+    report(t("processing"));
     try {
       const result = await fn();
       await w.refreshMachines();
@@ -344,22 +351,25 @@ export function Machines({
   };
   return (
     <div className="hd-stack">
-      <p className="hd-desc">机器由官方 hc 登记。断开或移除机器不会终止远端任务。</p>
+      <p className="hd-desc">{t("machinesIntro")}</p>
       <form
         className="hd-add-machine"
         onSubmit={(e) => {
           e.preventDefault();
-          void run(() => w.api.call("machineAdd", { target: target.trim() }), `已添加 ${target}`);
+          void run(
+            () => w.api.call("machineAdd", { target: target.trim() }),
+            t("addedMachine", { target }),
+          );
         }}
       >
         <div className="hd-field">
-          <label htmlFor="hd-ssh-target">添加远端机器（SSH 目标）</label>
+          <label htmlFor="hd-ssh-target">{t("addRemoteMachine")}</label>
           <div className="hd-input-row">
             <input
               id="hd-ssh-target"
               list="hd-ssh"
               required
-              placeholder="user@host 或 SSH 别名"
+              placeholder={t("sshTargetPlaceholder")}
               value={target}
               onChange={(e) => T(e.target.value)}
             />
@@ -370,17 +380,17 @@ export function Machines({
                 void w.api.call("sshHosts" as any, {}).then(
                   (rows) => {
                     H(rows.map((r: any) => r.alias));
-                    report(`已读取 ${rows.length} 个 SSH 别名`);
+                    report(t("loadedAliases", { count: rows.length }));
                   },
                   (e) => report(errText(e)),
                 )
               }
             >
-              读取别名
+              {t("loadAliases")}
             </button>
             <button className="hd-primary" disabled={busy}>
               <IconPlus size={13} />
-              <span>添加</span>
+              <span>{t("add")}</span>
             </button>
           </div>
         </div>
@@ -391,17 +401,17 @@ export function Machines({
         </datalist>
       </form>
       <div className="hd-section-bar">
-        <span>已登记机器（{w.machines.length}）</span>
+        <span>{t("registeredMachines", { count: w.machines.length })}</span>
         <button
           className="hd-ghost hd-btn-sm"
           disabled={busy}
-          onClick={() => void run(async () => {}, "列表已刷新")}
+          onClick={() => void run(async () => {}, t("listRefreshed"))}
         >
           <IconRefresh size={12} />
-          <span>刷新</span>
+          <span>{t("refresh")}</span>
         </button>
       </div>
-      {!w.machines.length && <div className="hd-empty-inline">暂未登记远端机器。</div>}
+      {!w.machines.length && <div className="hd-empty-inline">{t("noRemoteMachines")}</div>}
       <div className="hd-machine-list">
         {w.machines.map((m) => (
           <article key={m.name} className="hd-machine-card">
@@ -410,12 +420,7 @@ export function Machines({
                 <span className="hd-machine-dot" data-state={m.state} aria-hidden="true" />
                 <b>{m.name}</b>
                 <span className="hd-badge" data-state={m.state}>
-                  {(
-                    { connected: "已连接", needs_login: "需要登录", offline: "离线" } as Record<
-                      string,
-                      string
-                    >
-                  )[m.state] ?? m.state}
+                  {machineStateLabel(t, m.state)}
                 </span>
               </div>
               <small className="hd-mono-muted">
@@ -429,36 +434,36 @@ export function Machines({
                   className="hd-btn-sm"
                   onClick={() =>
                     void navigator.clipboard.writeText(m.loginCommand).then(
-                      () => report("已复制登录指令"),
+                      () => report(t("copiedLoginCmd")),
                       (e) => report(errText(e)),
                     )
                   }
                 >
                   <IconCopy size={12} />
-                  <span>复制登录指令</span>
+                  <span>{t("copyLoginCmd")}</span>
                 </button>
               </div>
             )}
             {m.keeps_running_after_logout === false && (
               <div className="hd-warn-box">
-                <span>此机在登出后可能停止进程。请管理员执行：</span>
+                <span>{t("lingerPrompt")}</span>
                 <div className="hd-cmd-row">
-                  <code>sudo loginctl enable-linger -- {m.user || m.target || "<用户>"}</code>
+                  <code>sudo loginctl enable-linger -- {m.user || m.target || "<user>"}</code>
                   <button
                     className="hd-btn-sm"
                     onClick={() =>
                       void navigator.clipboard
                         .writeText(
-                          `sudo loginctl enable-linger -- ${m.user || m.target || "<用户>"}`,
+                          `sudo loginctl enable-linger -- ${m.user || m.target || "<user>"}`,
                         )
                         .then(
-                          () => report("已复制 linger 指令"),
+                          () => report(t("copiedLingerCmd")),
                           (e) => report(errText(e)),
                         )
                     }
                   >
                     <IconCopy size={12} />
-                    <span>复制</span>
+                    <span>{t("copy")}</span>
                   </button>
                 </div>
               </div>
@@ -467,7 +472,7 @@ export function Machines({
               <button
                 disabled={busy}
                 onClick={async () => {
-                  const name = await ask(`重命名 ${m.name}。旧名称的地址将失效。`, m.name);
+                  const name = await ask(t("confirmRenameMachine", { name: m.name }), m.name);
                   if (name?.trim() && name !== m.name)
                     void run(
                       () =>
@@ -475,11 +480,11 @@ export function Machines({
                           machine: m.name,
                           name: name.trim(),
                         }),
-                      `已重命名为 ${name}`,
+                      t("renamedMachine", { name }),
                     );
                 }}
               >
-                重命名
+                {t("rename")}
               </button>
               {older(m.version) && (
                 <button
@@ -488,39 +493,47 @@ export function Machines({
                     void run(
                       () => w.api.call("machineUpdate", { machine: m.name }),
                       (r) =>
-                        `已更新 ${m.name}${r?.version ? ` 到 hc ${r.version}` : ""}；终端继续运行。`,
+                        t("updatedMachine", {
+                          name: m.name,
+                          version: r?.version
+                            ? t("updatedMachineVersion", { version: r.version })
+                            : "",
+                        }),
                     )
                   }
                 >
-                  更新 core
+                  {t("updateCore")}
                 </button>
               )}
               {m.canRepair && (
                 <button
                   disabled={busy}
                   onClick={async () => {
-                    if ((await ask(`重新配对 ${m.name} (${m.target}) 的新身份？`)) !== null)
+                    if (
+                      (await ask(t("confirmRepairMachine", { name: m.name, target: m.target }))) !==
+                      null
+                    )
                       void run(
                         () => w.api.call("machineRepair" as any, { machine: m.name }),
-                        "已重新配对",
+                        t("repairedMachine"),
                       );
                   }}
                 >
-                  重新配对
+                  {t("repairIdentity")}
                 </button>
               )}
               <button
                 className="hd-danger-ghost"
                 disabled={busy}
                 onClick={async () => {
-                  if ((await ask(`移除 ${m.name}？终端仍在远端运行。`)) !== null)
+                  if ((await ask(t("confirmRemoveMachine", { name: m.name }))) !== null)
                     void run(
                       () => w.api.call("machineRemove", { machine: m.name }),
-                      `已移除 ${m.name}；远端终端仍运行`,
+                      t("removedMachine", { name: m.name }),
                     );
                 }}
               >
-                移除
+                {t("remove")}
               </button>
             </div>
           </article>
@@ -570,6 +583,7 @@ export function Settings({
   set: (p: Prefs) => void;
   section?: string;
 }) {
+  const t = useT();
   const initial =
     section === "alerts" || section === "keyboard" || section === "privacy" ? section : "look";
   const [tab, T] = React.useState<"look" | "alerts" | "keyboard" | "privacy">(initial),
@@ -580,24 +594,24 @@ export function Settings({
   const look = (
     <div className="hd-settings-pane">
       <label className="hd-field">
-        <span>终端字体</span>
+        <span>{t("terminalFont")}</span>
         <input
           value={prefs.fontFamily ?? ""}
-          placeholder="等宽字体，如 SF Mono, JetBrains Mono"
+          placeholder={t("terminalFontPlaceholder")}
           onChange={(e) => change({ fontFamily: e.target.value })}
         />
       </label>
       <div className="hd-slider-grid">
         {(
           [
-            ["fontSize", "字号", 8, 40, 1],
-            ["lineHeight", "行高", 1, 2, 0.1],
-            ["minimumContrastRatio", "最小对比度", 1, 21, 0.1],
-            ["zoom", "界面缩放", 0.5, 3, 0.1],
-            ["fontWeight", "常规字重", 300, 900, 100],
-            ["fontWeightBold", "粗体字重", 300, 900, 100],
-            ["scrollSpeed", "滚动速度", 0.1, 5, 0.1],
-            ["cellWidth", "字符宽度", 0.8, 2, 0.05],
+            ["fontSize", t("fontSize"), 8, 40, 1],
+            ["lineHeight", t("lineHeight"), 1, 2, 0.1],
+            ["minimumContrastRatio", t("minContrast"), 1, 21, 0.1],
+            ["zoom", t("uiZoom"), 0.5, 3, 0.1],
+            ["fontWeight", t("fontWeight"), 300, 900, 100],
+            ["fontWeightBold", t("fontWeightBold"), 300, 900, 100],
+            ["scrollSpeed", t("scrollSpeed"), 0.1, 5, 0.1],
+            ["cellWidth", t("cellWidth"), 0.8, 2, 0.05],
           ] as const
         ).map(([k, label, min, max, step]) => (
           <label key={k} className="hd-slider-row">
@@ -618,7 +632,7 @@ export function Settings({
       </div>
       <div className="hd-card-group">
         <ToggleRow
-          label="显示窗格滚动条"
+          label={t("showPaneScrollbars")}
           checked={!!prefs.paneScrollbars}
           onChange={(v) => change({ paneScrollbars: v })}
         />
@@ -631,10 +645,10 @@ export function Settings({
       <div className="hd-card-group">
         {(
           [
-            ["copyOnSelect", "选中即复制"],
-            ["clipboardWrite", "允许程序写入剪贴板（OSC 52）"],
-            ["sounds", "代理完成 / 阻塞提示音"],
-            ["alerts", "系统桌面通知"],
+            ["copyOnSelect", t("copyOnSelect")],
+            ["clipboardWrite", t("clipboardWriteOsc52")],
+            ["sounds", t("agentSounds")],
+            ["alerts", t("desktopAlerts")],
           ] as const
         ).map(([k, label]) => (
           <ToggleRow
@@ -648,7 +662,7 @@ export function Settings({
                 (!("Notification" in window) ||
                   (await Notification.requestPermission()) !== "granted")
               ) {
-                E("系统未允许通知");
+                E(t("notificationsDenied"));
                 return;
               }
               E("");
@@ -664,13 +678,13 @@ export function Settings({
     <div className="hd-settings-pane">
       <div className="hd-card-group">
         <ToggleRow
-          label="Option 作为 Alt（macOptionIsMeta）"
+          label={t("macOptionIsMeta")}
           checked={!!prefs.macOptionIsMeta}
           onChange={(v) => change({ macOptionIsMeta: v })}
         />
       </div>
       <details className="hd-details" open>
-        <summary>自定义快捷键（JSON）</summary>
+        <summary>{t("customShortcutsJson")}</summary>
         <div className="hd-stack-sm">
           <textarea rows={10} value={keys} onChange={(e) => K(e.target.value)} />
           <div className="hd-row-end">
@@ -679,13 +693,13 @@ export function Settings({
               onClick={() => {
                 try {
                   change({ keys: parseKeys(keys) });
-                  E("快捷键已应用");
+                  E(t("shortcutsApplied"));
                 } catch (e) {
                   E(errText(e));
                 }
               }}
             >
-              应用快捷键
+              {t("applyShortcuts")}
             </button>
           </div>
         </div>
@@ -696,18 +710,13 @@ export function Settings({
   const privacy = (
     <div className="hd-settings-pane">
       <div className="hd-info-card">
-        <strong>本插件不收集遥测，也不读取终端正文</strong>
+        <strong>{t("privacyTitle")}</strong>
         <ul>
-          <li>
-            终端字节只在浏览器与 core 之间通过本次查看的双向流传输；不写入聊天记录或服务端日志。
-          </li>
-          <li>
-            布局、键位、缩放与已读状态保存在本浏览器的
-            localStorage/sessionStorage，随清除站点数据删除。
-          </li>
-          <li>反馈面板只在本机生成草稿；源码构建不会发送到 telemetry。</li>
-          <li>CLI（如果使用）只接受显式 URL 与 token，不读取浏览器存储或密钥环。</li>
-          <li>无遥测、无安装 ID、无后台守护进程。</li>
+          <li>{t("privacyItem1")}</li>
+          <li>{t("privacyItem2")}</li>
+          <li>{t("privacyItem3")}</li>
+          <li>{t("privacyItem4")}</li>
+          <li>{t("privacyItem5")}</li>
         </ul>
       </div>
     </div>
@@ -715,17 +724,10 @@ export function Settings({
 
   return (
     <div className="hd-settings">
-      <nav className="hd-underline-tabs" role="tablist" aria-label="设置分区">
+      <nav className="hd-underline-tabs" role="tablist" aria-label={t("settingsSections")}>
         {(["look", "alerts", "keyboard", "privacy"] as const).map((name) => (
           <button key={name} role="tab" aria-selected={tab === name} onClick={() => T(name)}>
-            {
-              {
-                look: "外观",
-                alerts: "提醒与剪贴板",
-                keyboard: "键位",
-                privacy: "隐私",
-              }[name]
-            }
+            {t(`settings.${name}`)}
           </button>
         ))}
       </nav>
@@ -740,6 +742,7 @@ export function Settings({
 }
 
 export function Updates({ w, auto = false }: { w: Workspace; auto?: boolean }) {
+  const t = useT();
   const [state, S] = React.useState<any>(),
     [err, E] = React.useState(""),
     [busy, B] = React.useState(false),
@@ -769,31 +772,33 @@ export function Updates({ w, auto = false }: { w: Workspace; auto?: boolean }) {
           <strong>Herdr core · {state?.version || w.hello?.version || "—"}</strong>
           <button disabled={busy} onClick={() => void go()}>
             <IconRefresh size={12} />
-            <span>{busy ? "检查中…" : "检查更新"}</span>
+            <span>{busy ? t("checkingUpdates") : t("checkUpdates")}</span>
           </button>
         </div>
         {state && (
           <div className="hd-update-result">
             <p className="hd-desc">
               {state.ready
-                ? `可更新到 ${state.latest}`
-                : `当前已是最新（${state.version}，已检查 ${state.latest}）`}
+                ? t("updateAvailable", { latest: state.latest })
+                : t("upToDate", { version: state.version, latest: state.latest })}
             </p>
             {state.managed ? (
               <p className="hd-desc">
-                请用 <code>{state.managed}</code> 更新。
+                {t("managedCoreHint")}
+                <code>{state.managed}</code>
+                {t("managedCoreSuffix")}
               </p>
             ) : (
               state.ready && (
                 <button className="hd-primary" disabled={busy} onClick={() => void go(true)}>
-                  更新 core（保留运行终端）
+                  {t("updateCoreKeepRunning")}
                 </button>
               )
             )}
           </div>
         )}
       </div>
-      <p className="hd-desc">工作台 bundle 的更新和启停在 DSH「插件」中管理。</p>
+      <p className="hd-desc">{t("bundleUpdateHint")}</p>
       {err && (
         <p className="hd-inline-error" role="alert">
           {err}

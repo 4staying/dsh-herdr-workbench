@@ -3,6 +3,7 @@ import { Terminal, type IDisposable } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { IconClose, IconChevronUp, IconChevronDown, IconSearch } from "../ui/Icons.tsx";
+import { useT } from "../i18n.ts";
 import xtermCss from "@xterm/xterm/css/xterm.css";
 import type {
   SurfaceDisplay,
@@ -217,17 +218,18 @@ export const TerminalPane = React.memo(
     sameSettings(prev.settings, next.settings),
 );
 function TerminalView(props: TerminalPaneProps) {
+  const t = useT();
   const { address } = props;
   const latest = React.useRef(props);
   latest.current = props;
   const host = React.useRef<HTMLDivElement>(null),
     searchField = React.useRef<HTMLInputElement>(null);
   const [attempt, retry] = React.useReducer((n) => n + 1, 0),
-    [status, setStatus] = React.useState("Connecting…"),
-    [end, setEnd] = React.useState<"" | "lost" | "exited">("");
+    [phase, setPhase] = React.useState<"connecting" | "ready" | "lost" | "exited">("connecting"),
+    [endDetail, setEndDetail] = React.useState<{ message?: string; code?: number }>({});
   const [find, setFind] = React.useState(false),
     [query, setQuery] = React.useState(() => queries.get(address) || ""),
-    [match, setMatch] = React.useState("");
+    [matchState, setMatchState] = React.useState<{ index: number; count: number } | null>(null);
   const [message, setMessage] = React.useState(""),
     [activity, setActivity] = React.useState("");
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
@@ -345,21 +347,17 @@ function TerminalView(props: TerminalPaneProps) {
     const cb = (q: string, previous: boolean) => {
       if (!q) {
         search.clearDecorations();
-        setMatch("");
+        setMatchState(null);
         return;
       }
       const ok = previous
         ? search.findPrevious(q, { decorations: decoration })
         : search.findNext(q, { decorations: decoration });
-      if (!ok) setMatch("No matches");
+      if (!ok) setMatchState({ index: -1, count: 0 });
     };
     subs.push(
       search.onDidChangeResults(({ resultIndex, resultCount }) =>
-        setMatch(
-          !resultCount
-            ? "No matches"
-            : `${resultIndex < 0 ? "–" : resultIndex + 1} / ${resultCount}`,
-        ),
+        setMatchState({ index: resultIndex, count: resultCount }),
       ),
     );
     const clip = terminalClipboard(term, {
@@ -703,8 +701,8 @@ function TerminalView(props: TerminalPaneProps) {
       { ...opts, capture: true },
     );
     const unregister = latest.current.registerCommands?.(address, dispatch);
-    setStatus("正在连接…");
-    setEnd("");
+    setPhase("connecting");
+    setEndDetail({});
     setActivity("");
     setMessage("");
     const pendingWrites = new Set<() => void>();
@@ -725,20 +723,16 @@ function TerminalView(props: TerminalPaneProps) {
     void session.open(address, latest.current.attach, {
       data: (bytes) => (replay = replay.then(() => graphics.write(bytes, write))),
       ready() {
-        setStatus("");
+        setPhase("ready");
+        setEndDetail({});
         latest.current.onStatus?.(address, "ready");
         if (latest.current.focused && latest.current.visible !== false) term.focus();
         scheduleView();
       },
       end(event) {
-        setEnd(event.kind);
+        setPhase(event.kind);
+        setEndDetail({ message: event.message, code: event.code });
         setActivity("");
-        setStatus(
-          event.message ||
-            (event.kind === "lost"
-              ? "连接已断开；输入没有回放。"
-              : `终端已退出${event.code !== undefined ? `（${event.code}）` : ""}。`),
-        );
         latest.current.onStatus?.(address, event.kind, event.message);
         view();
       },
@@ -783,10 +777,26 @@ function TerminalView(props: TerminalPaneProps) {
   React.useEffect(() => {
     if (find) ref.current?.find(query, false);
   }, [find, query, attempt]);
+  const statusText =
+    phase === "connecting"
+      ? t("termConnecting")
+      : phase === "lost"
+        ? endDetail.message || t("termDisconnected")
+        : phase === "exited"
+          ? endDetail.message ||
+            (endDetail.code !== undefined
+              ? t("termExitedCode", { code: endDetail.code })
+              : t("termExited"))
+          : "";
+  const match = !matchState
+    ? ""
+    : !matchState.count
+      ? t("termNoMatches")
+      : `${matchState.index < 0 ? "–" : matchState.index + 1} / ${matchState.count}`;
   return (
     <section
       className="hd-term"
-      aria-label={`Terminal ${address}`}
+      aria-label={t("terminalAria", { address })}
       data-terminal={address}
       data-scrollbars={props.settings?.paneScrollbars === false ? "hidden" : undefined}
     >
@@ -794,7 +804,7 @@ function TerminalView(props: TerminalPaneProps) {
         <div
           className="hd-term-find"
           role="search"
-          aria-label="搜索终端历史"
+          aria-label={t("termSearchAria")}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape") {
@@ -812,8 +822,8 @@ function TerminalView(props: TerminalPaneProps) {
           <input
             ref={searchField}
             type="search"
-            aria-label="在终端中查找"
-            placeholder="在终端中查找…"
+            aria-label={t("termFindAria")}
+            placeholder={t("termFindPlaceholder")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -822,32 +832,39 @@ function TerminalView(props: TerminalPaneProps) {
           />
           <small role="status">{match}</small>
           <button
-            aria-label="上一个匹配"
-            title="上一个 (Shift+Enter)"
+            aria-label={t("termPrevMatch")}
+            title={t("termPrevMatchHint")}
             onClick={() => ref.current?.find(query, true)}
           >
             <IconChevronUp size={13} />
           </button>
           <button
-            aria-label="下一个匹配"
-            title="下一个 (Enter)"
+            aria-label={t("termNextMatch")}
+            title={t("termNextMatchHint")}
             onClick={() => ref.current?.find(query, false)}
           >
             <IconChevronDown size={13} />
           </button>
-          <button aria-label="关闭查找" title="关闭 (Esc)" onClick={closeSearch}>
+          <button
+            aria-label={t("termCloseFind")}
+            title={t("termCloseFindHint")}
+            onClick={closeSearch}
+          >
             <IconClose size={13} />
           </button>
         </div>
       )}
-      {(status || activity || message) && (
-        <div className="hd-term-status" role={message || end ? "alert" : "status"}>
+      {(statusText || activity || message) && (
+        <div
+          className="hd-term-status"
+          role={message || phase === "lost" || phase === "exited" ? "alert" : "status"}
+        >
           <span>
-            {status || activity} {message}
+            {statusText || activity} {message}
           </span>
-          {end === "lost" && <button onClick={retry}>重新连接</button>}
+          {phase === "lost" && <button onClick={retry}>{t("termReconnect")}</button>}
           {message && (
-            <button aria-label="关闭终端提示" onClick={() => setMessage("")}>
+            <button aria-label={t("termDismissNotice")} onClick={() => setMessage("")}>
               <IconClose size={13} />
             </button>
           )}
@@ -859,7 +876,7 @@ function TerminalView(props: TerminalPaneProps) {
       {menu && (
         <div
           className="hd-term-menu"
-          aria-label="终端操作"
+          aria-label={t("termActionsAria")}
           style={{ left: menu.x, top: menu.y }}
           onKeyDown={(e) => {
             if (e.key === "Escape") setMenu(null);
@@ -867,10 +884,10 @@ function TerminalView(props: TerminalPaneProps) {
         >
           {(
             [
-              ["search", "查找"],
-              ["copy", "复制选区"],
-              ["paste", "粘贴"],
-              ["select_all", "全选"],
+              ["search", t("termFind")],
+              ["copy", t("termCopySelection")],
+              ["paste", t("termPaste")],
+              ["select_all", t("termSelectAll")],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -883,7 +900,7 @@ function TerminalView(props: TerminalPaneProps) {
               {label}
             </button>
           ))}
-          <button onClick={() => setMenu(null)}>关闭</button>
+          <button onClick={() => setMenu(null)}>{t("close")}</button>
         </div>
       )}
     </section>

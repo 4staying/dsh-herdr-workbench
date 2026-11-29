@@ -1,14 +1,16 @@
 import * as React from "react";
+import { useT, type MessageKey } from "../i18n.ts";
 import { helpRows } from "../model/help.ts";
 import type { NoteVersion } from "../model/notes.ts";
 import type { Keymap } from "../model/keymap.ts";
-import { commandZh, sectionLabel } from "../model/labels.ts";
+import { commandLabel, sectionLabel } from "../model/labels.ts";
 import { IconSearch, IconCopy } from "./Icons.tsx";
 
 export type PickItem = { id: string; label: string; hint?: string; run(): void };
 
 /** Picker navigation is local: Escape closes through the enclosing dialog; Enter never falls through to the PTY. */
 export function Picker({ items }: { items: PickItem[] }) {
+  const t = useT();
   const [q, Q] = React.useState(""),
     [i, I] = React.useState(0);
   const rows = items.filter((x) =>
@@ -26,9 +28,9 @@ export function Picker({ items }: { items: PickItem[] }) {
         <input
           autoFocus
           type="search"
-          aria-label="筛选空间与标签页"
+          aria-label={t("filterSpacesTabs")}
           value={q}
-          placeholder="筛选机器、空间、标签页…"
+          placeholder={t("filterSpacesTabsPlaceholder")}
           onChange={(e) => {
             Q(e.target.value);
             I(0);
@@ -44,7 +46,7 @@ export function Picker({ items }: { items: PickItem[] }) {
           }}
         />
       </div>
-      <div className="hd-scroll-list" ref={list} role="listbox" aria-label="空间与标签页">
+      <div className="hd-scroll-list" ref={list} role="listbox" aria-label={t("spacesAndTabs")}>
         {rows.map((x, j) => (
           <button
             role="option"
@@ -57,7 +59,7 @@ export function Picker({ items }: { items: PickItem[] }) {
             <small className="hd-picker-hint">{x.hint}</small>
           </button>
         ))}
-        {!rows.length && <p className="hd-empty-inline">没有匹配项。</p>}
+        {!rows.length && <p className="hd-empty-inline">{t("noMatches")}</p>}
       </div>
     </div>
   );
@@ -74,6 +76,7 @@ export function Feedback({
   layout: string;
   core?: string;
 }) {
+  const t = useT();
   const [body, B] = React.useState(message || ""),
     [email, E] = React.useState(""),
     [err, F] = React.useState(""),
@@ -90,11 +93,11 @@ export function Feedback({
     F("");
     for (const f of files) {
       if (images.length + batch.length >= 3) {
-        F("最多附加三张截图");
+        F(t("feedbackMaxImages"));
         break;
       }
       if (!["image/png", "image/jpeg", "image/webp"].includes(f.type) || f.size > 5 * 1024 * 1024) {
-        F("只接受 5 MiB 以内的 PNG、JPEG、WebP。");
+        F(t("feedbackBadImage"));
         continue;
       }
       const url = URL.createObjectURL(f);
@@ -123,11 +126,11 @@ export function Feedback({
       }}
     >
       <p className="hd-desc">
-        {from === "agent" ? "这是 Agent 起草的反馈，请检查内容。" : "反馈草稿仅在此窗口中保留。"}{" "}
-        此源码构建不向 Herdr 发送反馈或遥测。
+        {from === "agent" ? t("feedbackAgentDraft") : t("feedbackLocalOnly")}{" "}
+        {t("feedbackNoTelemetry")}
       </p>
       <label className="hd-field">
-        <span>问题与预期（最多 4000 字符）</span>
+        <span>{t("feedbackBodyLabel")}</span>
         <textarea
           autoFocus
           maxLength={4000}
@@ -141,11 +144,11 @@ export function Feedback({
         />
       </label>
       <label className="hd-field">
-        <span>联系邮箱（可选）</span>
+        <span>{t("feedbackEmailLabel")}</span>
         <input type="email" maxLength={254} value={email} onChange={(e) => E(e.target.value)} />
       </label>
       <label className="hd-field">
-        <span>选择或拖入截图（最多 3 张）</span>
+        <span>{t("feedbackImagesLabel")}</span>
         <input
           type="file"
           accept="image/png,image/jpeg,image/webp"
@@ -161,7 +164,7 @@ export function Feedback({
         <div className="hd-thumbs">
           {images.map((x, i) => (
             <div key={x.url} className="hd-thumb">
-              <img alt={"截图 " + (i + 1)} src={x.url} height={56} />
+              <img alt={t("screenshotAlt", { index: i + 1 })} src={x.url} height={56} />
               <button
                 className="hd-btn-sm"
                 onClick={() => {
@@ -170,14 +173,14 @@ export function Feedback({
                   S(images.filter((y) => y !== x));
                 }}
               >
-                移除
+                {t("remove")}
               </button>
             </div>
           ))}
         </div>
       )}
       <details className="hd-details">
-        <summary>预览正文（不含日志或安装 ID）</summary>
+        <summary>{t("feedbackPreviewSummary")}</summary>
         <pre className="hd-pre">{JSON.stringify(data, null, 2)}</pre>
       </details>
       <div className="hd-row-end">
@@ -186,13 +189,13 @@ export function Feedback({
           disabled={!body.trim()}
           onClick={() =>
             void navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(
-              () => F("已复制正文；截图未上传。"),
+              () => F(t("draftCopied")),
               (e) => F(e instanceof Error ? e.message : String(e)),
             )
           }
         >
           <IconCopy size={13} />
-          <span>复制草稿</span>
+          <span>{t("copyDraft")}</span>
         </button>
       </div>
       {err && (
@@ -215,35 +218,30 @@ export function Welcome({
   launch(): void;
   machines(): void;
 }) {
+  const t = useT();
   return (
     <div className="hd-stack">
-      <p className="hd-desc">
-        连接现有 core 后，机器分组显示共享的 Space。已有 Pane
-        会接回原地址；不会为了恢复画面而启动新的 Shell。
-      </p>
+      <p className="hd-desc">{t("welcomeDialogIntro")}</p>
       <div className="hd-warn-box">
-        <strong>连接前请确认隔离：</strong>
-        <span>
-          原版订阅可能转发其他机器的事件；若无法确认测试 core
-          与路由只含本机或已授权的测试机，不要点击连接。
-        </span>
+        <strong>{t("welcomeWarnTitle")}</strong>
+        <span>{t("welcomeWarnBody")}</span>
       </div>
       <ol className="hd-steps">
-        <li>选择机器，点击「＋」创建 Space 或 Tab。</li>
-        <li>从代理列表点开子任务，在预览中直接回复；点击「并到标签页」固定到布局。</li>
-        <li>断开仅分离查看。要结束任务，请关闭对应窗格、标签页或空间。</li>
+        <li>{t("welcomeStep1")}</li>
+        <li>{t("welcomeStep2")}</li>
+        <li>{t("welcomeStep3")}</li>
       </ol>
       <footer className="hd-dialog-footer">
         {connected ? (
           <>
-            <button onClick={machines}>机器与登录指引</button>
+            <button onClick={machines}>{t("machinesAndLogin")}</button>
             <button className="hd-primary" onClick={launch}>
-              新建 Space
+              {t("newSpace")}
             </button>
           </>
         ) : (
           <button className="hd-primary" onClick={connect}>
-            连接现有 core
+            {t("connect")}
           </button>
         )}
       </footer>
@@ -252,6 +250,7 @@ export function Welcome({
 }
 
 export function KeyHelp({ keys }: { keys: Keymap }) {
+  const t = useT();
   const [q, Q] = React.useState("");
   const sections = helpRows(keys, q);
   return (
@@ -261,24 +260,24 @@ export function KeyHelp({ keys }: { keys: Keymap }) {
         <input
           type="search"
           autoFocus
-          aria-label="筛选快捷键"
-          placeholder="按键、命令或说明…"
+          aria-label={t("filterShortcuts")}
+          placeholder={t("filterShortcutsPlaceholder")}
           value={q}
           onChange={(e) => Q(e.target.value)}
         />
       </div>
       <div className="hd-scroll-list">
-        {!sections.length && <p className="hd-empty-inline">没有匹配的键位。</p>}
+        {!sections.length && <p className="hd-empty-inline">{t("noMatchingShortcuts")}</p>}
         {sections.map((section) => (
           <section key={section.section} className="hd-list-group">
             <h4>
-              {sectionLabel(section.section)} · {section.rows.length}
+              {sectionLabel(t, section.section)} · {section.rows.length}
             </h4>
             {section.rows.map((row) => (
               <div className="hd-key-row" key={section.section + "/" + row.stroke}>
                 <div className="hd-key-info">
                   <strong>
-                    {commandZh[row.command] ?? row.command}
+                    {commandLabel(t, row.command, row.command)}
                     {row.payload !== undefined ? <small> : {row.payload}</small> : null}
                     {row.args ? <small> · {JSON.stringify(row.args)}</small> : null}
                   </strong>
@@ -294,8 +293,11 @@ export function KeyHelp({ keys }: { keys: Keymap }) {
   );
 }
 
+const NOTE_SECTIONS = new Set(["Added", "Fixed", "Changed", "Removed", "Security"]);
+
 export function Notes({ versions }: { versions: readonly NoteVersion[] }) {
-  if (!versions.length) return <p className="hd-empty-inline">这个构建没有随包发行说明。</p>;
+  const t = useT();
+  if (!versions.length) return <p className="hd-empty-inline">{t("noBundledNotes")}</p>;
   return (
     <div className="hd-scroll-list hd-notes">
       {versions.map((version) => (
@@ -303,21 +305,17 @@ export function Notes({ versions }: { versions: readonly NoteVersion[] }) {
           <div className="hd-note-head">
             <h3>v{version.version}</h3>
             {version.date && <small>{version.date}</small>}
-            {version.spotlight && <span className="hd-badge hd-badge-accent">亮点</span>}
+            {version.spotlight && (
+              <span className="hd-badge hd-badge-accent">{t("spotlight")}</span>
+            )}
           </div>
-          {!version.sections.length && <p className="hd-muted">此版本没有条目。</p>}
+          {!version.sections.length && <p className="hd-muted">{t("noVersionItems")}</p>}
           {version.sections.map((section) => (
             <section key={section.name} className="hd-note-section">
               <h4>
-                {(
-                  {
-                    Added: "新增",
-                    Fixed: "修复",
-                    Changed: "变更",
-                    Removed: "移除",
-                    Security: "安全",
-                  } as Record<string, string>
-                )[section.name] ?? section.name}
+                {NOTE_SECTIONS.has(section.name)
+                  ? t(`notes.${section.name}` as MessageKey)
+                  : section.name}
               </h4>
               <ul>
                 {section.bullets.map((bullet, index) => (
@@ -337,7 +335,7 @@ export function Notes({ versions }: { versions: readonly NoteVersion[] }) {
           ))}
         </article>
       ))}
-      <p className="hd-desc">发行说明来自随包 CHANGELOG；不联网、不标记服务端已读。</p>
+      <p className="hd-desc">{t("notesFooter")}</p>
     </div>
   );
 }
