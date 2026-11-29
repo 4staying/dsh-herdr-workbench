@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-herdr-workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Herdr terminal and agent workbench for DeepSeek Harness.",
   "repository": "https://github.com/ZhimingYe/dsh-herdr-workbench",
   "private": true,

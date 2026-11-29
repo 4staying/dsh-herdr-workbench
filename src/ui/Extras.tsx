@@ -1,4 +1,5 @@
 import * as React from "react";
+import bundleMeta from "../../bundle/package.json" with { type: "json" };
 import { useT, type MessageKey } from "../i18n.ts";
 import { helpRows } from "../model/help.ts";
 import type { NoteVersion } from "../model/notes.ts";
@@ -130,7 +131,7 @@ export function Feedback({
     from: from === "agent" ? "agent" : "person",
     message: body.trim(),
     email: email.trim() || null,
-    app: { name: "DSH Herdr workbench", version: "0.1.0", channel: "source" },
+    app: { name: "DSH Herdr workbench", version: bundleMeta.version, channel: "source" },
     core: { version: core ?? null },
     layout: ["main", "terminals", "win98"].includes(layout) ? layout : "other",
     images: images.length,
