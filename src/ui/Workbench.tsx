@@ -1,8 +1,8 @@
 import * as React from "react";
-import releaseNotes from "../../_reference/herdr-app/CHANGELOG.md";
-import doneSound from "../../_reference/herdr-app/assets/sounds/done.mp3";
-import requestSound from "../../_reference/herdr-app/assets/sounds/request.mp3";
-import bundledPrograms from "../../_reference/herdr-app/defaults/programs.json";
+import releaseNotes from "../assets/herdr/CHANGELOG.md";
+import doneSound from "../assets/herdr/sounds/done.mp3";
+import requestSound from "../assets/herdr/sounds/request.mp3";
+import bundledPrograms from "../assets/herdr/programs.json";
 import { Api } from "../api.ts";
 import {
   chromeNames,

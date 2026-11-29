@@ -1,6 +1,7 @@
 _reference/
 bundle/dist/
 bundle/licenses/
+src/assets/herdr/
 src/generated/
 node_modules/
 package-lock.json

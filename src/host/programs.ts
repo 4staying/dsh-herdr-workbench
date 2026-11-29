@@ -1,4 +1,4 @@
-import shipped from "../../_reference/herdr-app/defaults/programs.json" with { type: "json" };
+import shipped from "../assets/herdr/programs.json" with { type: "json" };
 export interface ProgramEntry {
   name?: string;
   icon?: string;

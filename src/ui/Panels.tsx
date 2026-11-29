@@ -1,5 +1,5 @@
 import * as React from "react";
-import programs from "../../_reference/herdr-app/defaults/programs.json" with { type: "json" };
+import programs from "../assets/herdr/programs.json" with { type: "json" };
 import { parseKeys, type Keymap } from "../model/keymap.ts";
 import { commandZh } from "../model/labels.ts";
 import { paletteEntries, type PaletteEntry } from "../model/palette.ts";

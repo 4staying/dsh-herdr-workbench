@@ -67,7 +67,7 @@ test("unseen versions use the shared version order and tolerate unknown stored v
 
 test("the bundled changelog parses with the newest release first and spotlight entries", async () => {
   const markdown = await readFile(
-    new URL("../_reference/herdr-app/CHANGELOG.md", import.meta.url),
+    new URL("../src/assets/herdr/CHANGELOG.md", import.meta.url),
     "utf8",
   );
   const notes = parseNotes(markdown);

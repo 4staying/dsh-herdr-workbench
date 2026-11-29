@@ -22,19 +22,17 @@ import {
   updateScreen,
 } from "../src/layout/index.ts";
 const ref = (name: string) =>
-  readFileSync(new URL("../_reference/herdr-app/" + name, import.meta.url), "utf8");
-// Parse the Rust source independently, not the generated command descriptor.
+  readFileSync(new URL("../src/assets/herdr/" + name, import.meta.url), "utf8");
+// Parse the vendored upstream command manual independently, not the generated command descriptor.
 const original = [
-  ...ref("src/commands.rs").matchAll(
-    /\bcmd\("([^"\n]+)",\s*&\[([^\]]*)\],\s*("(?:[^"\\]|\\.)*")\)/g,
-  ),
-].map(([, name, params, desc]) => ({
+  ...ref("commands.md").matchAll(/^## `([^`]+)`\n\n([^\n]+)([\s\S]*?)(?=^## |(?![\s\S]))/gm),
+].map(([, name, about, body]) => ({
   name,
-  args: [...params.matchAll(/(opt|req)\("(\w+)"\)/g)].map(([, r, n]) => ({
-    name: n,
-    required: r === "req",
+  args: [...body.matchAll(/^\| `([^`]+)` \| (yes|no) \|/gm)].map(([, arg, req]) => ({
+    name: arg,
+    required: req === "yes",
   })),
-  about: JSON.parse(desc),
+  about,
 }));
 function event(
   key: string,
@@ -70,7 +68,7 @@ const keyEvents: Record<string, string> = {
 };
 for (const macOS of [false, true])
   test(`${macOS ? "Mac" : "Linux/Windows"}: every shipped physical binding selects its Rust command and full typed arguments`, () => {
-    const raw = ref(macOS ? "defaults/keys.macos.json" : "defaults/keys.json"),
+    const raw = ref(macOS ? "keys.macos.json" : "keys.json"),
       reference = JSON.parse(raw) as Record<string, Record<string, string>>;
     const bindings = parseKeys(raw, macOS);
     assert.deepEqual(defaultKeys(macOS), reference);

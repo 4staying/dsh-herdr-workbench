@@ -21,10 +21,7 @@ test("original shipped trees are data, including unsupported block props; switch
   for (const name of chromeNames(s)) {
     assert.equal(s.name, name);
     const ref = JSON.parse(
-      await readFile(
-        new URL(`../_reference/herdr-app/defaults/layouts/${name}.json`, import.meta.url),
-        "utf8",
-      ),
+      await readFile(new URL(`../src/assets/herdr/layouts/${name}.json`, import.meta.url), "utf8"),
     );
     assert.deepEqual(chromeTree(s), ref);
     s = updateChrome(s, { type: "layout.switch" });

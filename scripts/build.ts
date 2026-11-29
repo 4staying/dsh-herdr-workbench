@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-const docs = await readFile("_reference/herdr-app/docs/commands.md", "utf8");
+const docs = await readFile("src/assets/herdr/commands.md", "utf8");
 const commands = Object.fromEntries(
   [...docs.matchAll(/^## `([^`]+)`\n\n([^\n]+)([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => [
     m[1],
@@ -17,7 +17,7 @@ await writeFile("src/generated/commands.json", JSON.stringify(commands, null, 2)
 await mkdir("bundle/dist", { recursive: true });
 await mkdir("bundle/licenses", { recursive: true });
 for (const [a, b] of [
-  ["_reference/herdr-app/LICENSE", "Herdr-Apache-2.0.txt"],
+  ["src/assets/herdr/LICENSE", "Herdr-Apache-2.0.txt"],
   ["node_modules/@xterm/xterm/LICENSE", "xterm.txt"],
   ["node_modules/zod/LICENSE", "Zod.txt"],
 ])
