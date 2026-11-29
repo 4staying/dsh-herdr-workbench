@@ -1,0 +1,98 @@
+import type { SurfaceAttach, SurfaceDisplay, TerminalChannel, TerminalEnd } from "./contracts";
+
+/** One attach attempt = one viewer epoch. Nothing here starts a shell. Bytes
+ * from earlier viewers, including clipboard promises, cannot enter this one. */
+export class Attachment {
+  readonly controller = new AbortController();
+  readonly signal = this.controller.signal;
+  private channel?: TerminalChannel;
+  private ended = false;
+  private size: { cols: number; rows: number };
+  private active = false;
+  private display: () => SurfaceDisplay | undefined;
+  constructor(cols: number, rows: number, display?: () => SurfaceDisplay | undefined) {
+    this.size = { cols, rows };
+    this.display = display ?? (() => undefined);
+  }
+  get ready() {
+    return !!this.channel && !this.ended && !this.signal.aborted;
+  }
+  async open(
+    address: string,
+    attach: SurfaceAttach,
+    sink: {
+      data(bytes: Uint8Array): void | Promise<void>;
+      ready(): void;
+      end(event: TerminalEnd): void;
+    },
+  ) {
+    const start = this.size;
+    const pending: Uint8Array[] = [];
+    let pendingSize = 0;
+    const finish = (e: TerminalEnd) => {
+      if (this.ended || this.signal.aborted) return;
+      this.ended = true;
+      // A very short-lived process can exit before its attach Promise resolves.
+      for (const bytes of pending.splice(0)) sink.data(bytes);
+      this.controller.abort();
+      this.channel?.detach();
+      this.channel = undefined;
+      sink.end(e);
+    };
+    try {
+      const ch = await attach(address, {
+        ...start,
+        signal: this.signal,
+        display: this.display(),
+        onData: (bytes) => {
+          if (this.ended || this.signal.aborted) return;
+          if (this.ready) return sink.data(bytes);
+          else if ((pendingSize += bytes.byteLength) <= 16 * 1024 * 1024)
+            pending.push(bytes.slice());
+          else finish({ kind: "lost", message: "Attach replay exceeded 16 MiB before ready." });
+        },
+        onEnd: finish,
+      });
+      if (this.signal.aborted || this.ended) {
+        ch.detach();
+        return;
+      }
+      this.channel = ch;
+      for (const bytes of pending) sink.data(bytes);
+      pending.length = 0;
+      if (start.cols !== this.size.cols || start.rows !== this.size.rows)
+        ch.resize(this.size.cols, this.size.rows);
+      ch.focus?.(this.active);
+      sink.ready();
+    } catch (e) {
+      finish({ kind: "lost", message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  input(bytes: Uint8Array, automatic = false) {
+    if (!this.ready || !bytes.byteLength) return false;
+    this.channel!.input(bytes, automatic);
+    return true;
+  }
+  resize(cols: number, rows: number) {
+    if (cols === this.size.cols && rows === this.size.rows) return;
+    this.size = { cols, rows };
+    if (this.ready) this.channel!.resize(cols, rows);
+  }
+  /** Report the viewer's current pixel cell and colours; no bytes, no process state. */
+  facts() {
+    if (!this.ready) return;
+    const display = this.display();
+    if (display) this.channel!.facts?.(display);
+  }
+  focus(active: boolean) {
+    if (this.active === active) return;
+    this.active = active;
+    if (this.ready) this.channel!.focus?.(active);
+  }
+  dispose() {
+    this.ended = true;
+    this.controller.abort();
+    this.channel?.detach();
+    this.channel = undefined;
+  }
+}

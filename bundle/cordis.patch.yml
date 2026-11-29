@@ -1,0 +1,4 @@
+- insert:
+    - id: herdr-workbench
+      name: "@local/dsh-herdr-workbench"
+      config: {}

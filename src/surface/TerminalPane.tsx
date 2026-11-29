@@ -1,0 +1,891 @@
+import * as React from "react";
+import { Terminal, type IDisposable } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { IconClose, IconChevronUp, IconChevronDown, IconSearch } from "../ui/Icons.tsx";
+import xtermCss from "@xterm/xterm/css/xterm.css";
+import type {
+  SurfaceDisplay,
+  TerminalPaneProps,
+  TerminalDispatch,
+  TerminalSettings,
+} from "./contracts";
+import { Attachment } from "./attachment";
+import {
+  externalUrl,
+  listenInput,
+  logicalLine,
+  searchView,
+  selectionController,
+  terminalLinks,
+} from "./terminal-tools";
+import { oscClipboard, terminalClipboard, transferredFiles } from "./clipboard";
+import { sendKey, terminalShortcut } from "./keys";
+import { kittyMode, kittyKey, kittyStroke } from "./kitty-keys";
+import { graphicsLayer } from "./kitty-graphics";
+
+const enc = new TextEncoder();
+const decoration = {
+  matchBackground: "#7f571c",
+  matchOverviewRuler: "#c18a32",
+  activeMatchBackground: "#aa5b09",
+  activeMatchColorOverviewRuler: "#eaaa44",
+};
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const finite = (n: number | undefined, fallback: number, min: number, max: number) =>
+  Number.isFinite(n) ? Math.max(min, Math.min(max, n!)) : fallback;
+function appearance(s?: TerminalSettings) {
+  return {
+    fontSize: finite(s?.fontSize, 14, 7, 60),
+    fontFamily: s?.fontFamily || "ui-monospace, SFMono-Regular, Consolas, monospace",
+    scrollback: Math.floor(finite(s?.scrollback, 10000, 0, 100000)),
+    lineHeight: finite(s?.lineHeight, 1, 1, 2),
+    minimumContrastRatio: finite(s?.minimumContrastRatio, 1, 1, 21),
+    macOptionIsMeta: s?.macOptionIsMeta ?? false,
+    fontWeight: finite(s?.fontWeight, 500, 100, 900),
+    fontWeightBold: finite(s?.fontWeightBold, 700, 100, 900),
+    scrollSensitivity: finite(s?.scrollSpeed, 1, 0.1, 5),
+  };
+}
+const colour = (v: unknown, fallback: string) =>
+  typeof v === "string" ? hexOf(v, fallback) : fallback;
+function hexOf(value: string | undefined, fallback: string) {
+  const s = (value ?? "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(s))
+    return (
+      "#" +
+      [...s.slice(1)]
+        .map((c) => c + c)
+        .join("")
+        .toLowerCase()
+    );
+  const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
+  if (m)
+    return (
+      "#" +
+      [m[1]!, m[2]!, m[3]!]
+        .map((n) =>
+          Math.max(0, Math.min(255, Math.round(+n)))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
+    );
+  return fallback;
+}
+function luminance(hex: string) {
+  const v = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
+}
+function rgba(hex: string, alpha: number) {
+  const n = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${n[0]}, ${n[1]}, ${n[2]}, ${alpha})`;
+}
+const ANSI_DARK = {
+  black: "#2b2f36",
+  red: "#ff7b72",
+  green: "#7ee787",
+  yellow: "#e3c46b",
+  blue: "#79b8ff",
+  magenta: "#d2a8ff",
+  cyan: "#76e3ea",
+  white: "#e6edf3",
+  brightBlack: "#6e7681",
+  brightRed: "#ffa198",
+  brightGreen: "#aff5b4",
+  brightYellow: "#f2cc60",
+  brightBlue: "#a5d6ff",
+  brightMagenta: "#e2c5ff",
+  brightCyan: "#b3f0ff",
+  brightWhite: "#ffffff",
+};
+const ANSI_LIGHT = {
+  black: "#24292f",
+  red: "#b42318",
+  green: "#1a7f37",
+  yellow: "#7d4e00",
+  blue: "#0969da",
+  magenta: "#8250df",
+  cyan: "#0f6f73",
+  white: "#6e7781",
+  brightBlack: "#57606a",
+  brightRed: "#cf222e",
+  brightGreen: "#116329",
+  brightYellow: "#8a5a00",
+  brightBlue: "#0550ae",
+  brightMagenta: "#6639ba",
+  brightCyan: "#0b6a70",
+  brightWhite: "#24292f",
+};
+/** Terminal colours follow the DSH theme: background, text, cursor and a
+ * readable ANSI set for light or dark surfaces. */
+function terminalTheme(el: HTMLElement) {
+  const surface = (el.closest?.(".hd-term") as HTMLElement | null) ?? el;
+  const style = getComputedStyle(surface),
+    background = hexOf(style.backgroundColor, "#151517"),
+    foreground = hexOf(style.color, "#e6edf3"),
+    accent = hexOf(
+      style.getPropertyValue("--dsw-alias-state-business-primary") ||
+        style.getPropertyValue("--dsw-alias-brand-primary"),
+      "#4176e6",
+    ),
+    light = luminance(background) > 0.5;
+  return {
+    background,
+    foreground,
+    cursor: accent,
+    cursorAccent: background,
+    selectionBackground: rgba(accent, light ? 0.22 : 0.35),
+    ...(light ? ANSI_LIGHT : ANSI_DARK),
+  };
+}
+// Device-pixel cell and actual colours of what is drawn, as the native client reports.
+function displayOf(term: Terminal): SurfaceDisplay | undefined {
+  const el = term.element,
+    screen = el?.querySelector<HTMLElement>(".xterm-screen");
+  if (!el || !screen || term.cols < 1 || term.rows < 1) return;
+  const rect = screen.getBoundingClientRect();
+  if (rect.width < term.cols || rect.height < term.rows) return;
+  const ratio = window.devicePixelRatio || 1,
+    theme = term.options.theme ?? {},
+    style = getComputedStyle(screen),
+    back = getComputedStyle(el);
+  const fg = colour(theme.foreground, colour(style.color, "#e1e5eb")),
+    bg = colour(theme.background, colour(back.backgroundColor, "#101318"));
+  return {
+    fg,
+    bg,
+    cursor: colour(theme.cursor, fg),
+    cell: [
+      Math.max(1, Math.round((rect.width / term.cols) * ratio)),
+      Math.max(1, Math.round((rect.height / term.rows) * ratio)),
+    ],
+  };
+}
+export const XTERM_CSS =
+  xtermCss +
+  `\n[data-scrollbars="hidden"] .xterm-scrollable-element > .scrollbar { display:none !important; }`;
+
+let measureCanvas: HTMLCanvasElement | undefined;
+function charWidth(fontWeight: number, fontSize: number, fontFamily: string) {
+  measureCanvas ??= document.createElement("canvas");
+  const g = measureCanvas.getContext("2d");
+  if (!g) return 0;
+  g.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+  return g.measureText("W").width;
+}
+
+function appearanceKey(s?: TerminalSettings) {
+  const o = appearance(s);
+  return `${o.fontSize}|${o.fontFamily}|${o.scrollback}|${o.lineHeight}|${o.minimumContrastRatio}|${o.macOptionIsMeta}|${o.fontWeight}|${o.fontWeightBold}|${o.scrollSensitivity}|${finite(s?.cellWidth, 1, 0.8, 2)}`;
+}
+
+// Search state is viewer-local, bounded and not written to core or storage.
+const queries = new Map<string, string>();
+function rememberQuery(address: string, query: string) {
+  queries.delete(address);
+  if (query) queries.set(address, query);
+  if (queries.size > 128) queries.delete(queries.keys().next().value!);
+}
+
+function sameSettings(a?: TerminalSettings, b?: TerminalSettings) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.paneScrollbars === b.paneScrollbars &&
+    a.copyOnSelect === b.copyOnSelect &&
+    a.clipboardWrite === b.clipboardWrite &&
+    appearanceKey(a) === appearanceKey(b)
+  );
+}
+
+export const TerminalPane = React.memo(
+  function TerminalPane(props: TerminalPaneProps) {
+    return <TerminalView key={props.address} {...props} />;
+  },
+  (prev, next) =>
+    prev.address === next.address &&
+    prev.focused === next.focused &&
+    prev.visible === next.visible &&
+    prev.rightClick === next.rightClick &&
+    prev.attach === next.attach &&
+    prev.pasteFiles === next.pasteFiles &&
+    prev.liveAddresses === next.liveAddresses &&
+    sameSettings(prev.settings, next.settings),
+);
+function TerminalView(props: TerminalPaneProps) {
+  const { address } = props;
+  const latest = React.useRef(props);
+  latest.current = props;
+  const host = React.useRef<HTMLDivElement>(null),
+    searchField = React.useRef<HTMLInputElement>(null);
+  const [attempt, retry] = React.useReducer((n) => n + 1, 0),
+    [status, setStatus] = React.useState("Connecting…"),
+    [end, setEnd] = React.useState<"" | "lost" | "exited">("");
+  const [find, setFind] = React.useState(false),
+    [query, setQuery] = React.useState(() => queries.get(address) || ""),
+    [match, setMatch] = React.useState("");
+  const [message, setMessage] = React.useState(""),
+    [activity, setActivity] = React.useState("");
+  const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const ref = React.useRef<{
+    term: Terminal;
+    find(query: string, previous: boolean): void;
+    clear(): void;
+    dispatch: TerminalDispatch;
+    measure(): void;
+    view(): void;
+  } | null>(null);
+  const showSearch = () => {
+    setFind(true);
+    requestAnimationFrame(() => {
+      searchField.current?.focus();
+      searchField.current?.select();
+    });
+  };
+  const closeSearch = () => {
+    setFind(false);
+    ref.current?.clear();
+    ref.current?.term.focus();
+  };
+  React.useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const dom = new AbortController(),
+      opts = { signal: dom.signal },
+      subs: IDisposable[] = [];
+    const mac = /mac|iphone|ipad/i.test(navigator.platform),
+      windows = /win/i.test(navigator.platform);
+    const active = (e: MouseEvent) => (mac ? e.metaKey : e.ctrlKey);
+    const report = (e: unknown) => {
+      if (!dom.signal.aborted) setMessage(errorText(e));
+    };
+    const doAsync = (promise: Promise<unknown>) => void promise.catch(report);
+    function openLink(e: MouseEvent, kind: "url" | "path" | "address", text: string) {
+      if (!active(e)) return;
+      e.preventDefault();
+      if (kind === "address") latest.current.onPeek?.(text);
+      else if (kind === "path") {
+        if (latest.current.onPathLink)
+          doAsync(Promise.resolve().then(() => latest.current.onPathLink!(address, text)));
+      } else {
+        const url = externalUrl(text);
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
+      }
+    }
+    const initialTheme = terminalTheme(el);
+    let lastThemeKey = `${initialTheme.background}|${initialTheme.foreground}|${initialTheme.cursor}`;
+    const term = new Terminal({
+      ...appearance(latest.current.settings),
+      allowProposedApi: true,
+      allowTransparency: false,
+      cursorBlink: true,
+      screenReaderMode: false,
+      windowOptions: { getWinSizePixels: true, getCellSizePixels: true, getWinSizeChars: true },
+      theme: initialTheme,
+      logLevel: "off",
+      linkHandler: {
+        allowNonHttpProtocols: true,
+        activate: (e, url) => {
+          if (/^file:/i.test(url)) {
+            openLink(e, "path", url);
+            return;
+          }
+          openLink(e, "url", url);
+        },
+      },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(el);
+    // DSH can switch light/dark without remounting the plugin.
+    const applyTheme = () => {
+      if (dom.signal.aborted) return;
+      const nextTheme = terminalTheme(el);
+      const nextKey = `${nextTheme.background}|${nextTheme.foreground}|${nextTheme.cursor}`;
+      if (nextKey === lastThemeKey) return;
+      lastThemeKey = nextKey;
+      term.options.theme = nextTheme;
+      session?.facts();
+    };
+    const themeObserver = new MutationObserver(applyTheme);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-appearance", "data-ds-dark-theme"],
+    });
+    themeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-appearance", "data-ds-dark-theme"],
+    });
+    const media = matchMedia("(prefers-color-scheme: dark)"),
+      onMedia = () => applyTheme();
+    media.addEventListener?.("change", onMedia);
+    let measureFrame = 0;
+    function measure() {
+      if (!dom.signal.aborted && el!.clientWidth >= 48 && el!.clientHeight >= 24) fit.fit();
+    }
+    function scheduleMeasure() {
+      if (measureFrame || dom.signal.aborted) return;
+      measureFrame = requestAnimationFrame(() => {
+        measureFrame = 0;
+        measure();
+        view();
+      });
+    }
+    measure();
+    void document.fonts?.ready?.then(() => {
+      if (!dom.signal.aborted) scheduleMeasure();
+    });
+    const session = new Attachment(term.cols, term.rows, () => displayOf(term));
+    const search = new SearchAddon();
+    search.activate(searchView(term));
+    const cb = (q: string, previous: boolean) => {
+      if (!q) {
+        search.clearDecorations();
+        setMatch("");
+        return;
+      }
+      const ok = previous
+        ? search.findPrevious(q, { decorations: decoration })
+        : search.findNext(q, { decorations: decoration });
+      if (!ok) setMatch("No matches");
+    };
+    subs.push(
+      search.onDidChangeResults(({ resultIndex, resultCount }) =>
+        setMatch(
+          !resultCount
+            ? "No matches"
+            : `${resultIndex < 0 ? "–" : resultIndex + 1} / ${resultCount}`,
+        ),
+      ),
+    );
+    const clip = terminalClipboard(term, {
+      address,
+      windows,
+      signal: session.signal,
+      ready: () => session.ready,
+      transfer: () => latest.current.pasteFiles,
+      activity: setActivity,
+    });
+    const selection = selectionController(term);
+    const input = (bytes: Uint8Array, automatic = false) => {
+      try {
+        for (let i = 0; i < bytes.length; i += 32768)
+          if (!session.input(bytes.subarray(i, i + 32768), automatic)) return false;
+        return true;
+      } catch (e) {
+        report(e);
+        return false;
+      }
+    };
+    const reply = (text: string) => {
+      input(enc.encode(text), true);
+    };
+    const kitty = kittyMode(term, reply),
+      graphics = graphicsLayer(term, reply);
+    subs.push(kitty, graphics);
+    const run = (name: string, args: Record<string, unknown> = {}): boolean | Promise<boolean> => {
+      if (args.terminal !== undefined && args.terminal !== address) return false;
+      {
+        if (name === "terminal.search") {
+          showSearch();
+          return true;
+        }
+        if (name === "terminal.copy") {
+          const writing = clip.copy();
+          return writing ? writing.then(() => true) : false;
+        }
+        if (name === "terminal.scroll") {
+          if (term.buffer.active.type === "alternate") return true;
+          if (args.to === "top") term.scrollToTop();
+          else if (args.to === "bottom") term.scrollToBottom();
+          else if (typeof args.lines === "number" && Number.isFinite(args.lines))
+            term.scrollLines(Math.trunc(args.lines));
+          else if (typeof args.pages === "number" && Number.isFinite(args.pages))
+            term.scrollLines(Math.round(args.pages * term.rows));
+          else throw Error("Use lines, pages or to: top/bottom.");
+          return true;
+        }
+        if (selection(name, args)) return true;
+        if (
+          ![
+            "terminal.paste",
+            "terminal.paste_image",
+            "terminal.send_key",
+            "terminal.send",
+            "send",
+          ].includes(name) &&
+          !name.startsWith("send:")
+        )
+          return false;
+        if (!session.ready) throw Error("Terminal is not attached. Input was not sent.");
+        if (name === "terminal.paste" || name === "terminal.paste_image")
+          return clip.paste(name === "terminal.paste_image").then(() => {
+            if (!session.ready) throw Error("Viewer disconnected during paste.");
+            return true;
+          });
+        let text: string;
+        if (name === "terminal.send_key")
+          text =
+            kittyStroke(kitty.flags(), args.keys) ??
+            sendKey(args.keys, term.modes.applicationCursorKeysMode);
+        else if (name === "terminal.send" || name === "send") {
+          if (typeof args.text !== "string") throw Error("Expected text.");
+          text = args.text;
+        } else text = name.slice(5);
+        if (!input(enc.encode(text))) throw Error("Terminal input failed.");
+        return true;
+      }
+    };
+    const dispatch: TerminalDispatch = (name, args = {}) => {
+      try {
+        const result = run(name, args);
+        if (typeof result === "boolean") return result;
+        doAsync(result);
+        return true;
+      } catch (e) {
+        report(e);
+        return true;
+      }
+    };
+    dispatch.execute = async (name, args) => run(name, args);
+    let viewed = false,
+      intersecting = !("IntersectionObserver" in window),
+      drawn = false,
+      viewFrame = 0;
+    function view() {
+      if (dom.signal.aborted) return;
+      const p = latest.current;
+      const showing =
+        p.visible !== false &&
+        !document.hidden &&
+        document.hasFocus() &&
+        el!.clientWidth > 0 &&
+        el!.clientHeight > 0 &&
+        intersecting;
+      const looking = drawn && showing && session.ready;
+      if (viewed !== looking) {
+        viewed = looking;
+        p.onViewed?.(address, looking);
+      }
+      session.focus(showing && p.focused !== false && document.activeElement === term.textarea);
+    }
+    function scheduleView() {
+      cancelAnimationFrame(viewFrame);
+      viewFrame = requestAnimationFrame(view);
+    }
+    ref.current = {
+      term,
+      find: cb,
+      clear: () => search.clearDecorations(),
+      dispatch,
+      measure,
+      view,
+    };
+    const resizeObserver = new ResizeObserver(scheduleMeasure);
+    resizeObserver.observe(el);
+    const io =
+      typeof IntersectionObserver === "function"
+        ? new IntersectionObserver((items) => {
+            intersecting = items.some((i) => i.isIntersecting);
+            view();
+          })
+        : undefined;
+    io?.observe(el);
+    window.addEventListener("focus", scheduleView, opts);
+    window.addEventListener("blur", scheduleView, opts);
+    document.addEventListener("visibilitychange", view, opts);
+    el.addEventListener(
+      "focusin",
+      () => {
+        latest.current.onFocus?.(address);
+        view();
+      },
+      opts,
+    );
+    el.addEventListener("focusout", scheduleView, opts);
+    subs.push(
+      term.onRender(() => {
+        if (!drawn) {
+          drawn = true;
+          scheduleView();
+        }
+      }),
+    );
+    subs.push(
+      listenInput(term, (s, automatic) => {
+        input(enc.encode(s), automatic);
+      }),
+    );
+    // xterm's legacy mouse encodings contain non-UTF-8 octets. Do not TextEncode.
+    subs.push(
+      term.onBinary((s) => {
+        input(Uint8Array.from(s, (c) => c.charCodeAt(0)));
+      }),
+    );
+    subs.push(
+      term.onResize(({ cols, rows }) => {
+        session.facts();
+        session.resize(cols, rows);
+      }),
+    );
+    subs.push(
+      term.parser.registerOscHandler(52, (data) => {
+        if (latest.current.settings?.clipboardWrite !== false && navigator.clipboard?.writeText) {
+          const text = oscClipboard(data);
+          if (text !== undefined) doAsync(navigator.clipboard.writeText(text));
+        }
+        return true;
+      }),
+    );
+    subs.push(
+      term.registerLinkProvider({
+        provideLinks(line, done) {
+          const { text, starts, ends } = logicalLine(term.buffer.active, line, term.cols);
+          done(
+            terminalLinks(
+              text,
+              address,
+              new Set(latest.current.liveAddresses),
+              !!latest.current.onPathLink,
+            ).map((l) => ({
+              text: l.value,
+              range: { start: starts[l.start], end: ends[l.end - 1] },
+              activate: (e) => openLink(e, l.kind, l.value),
+            })),
+          );
+        },
+      }),
+    );
+    const consumed = new Set<string>(),
+      encodedKeys = new Set<string>();
+    term.attachCustomKeyEventHandler((e) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        ["Process", "Dead", "AltGraph"].includes(e.key) ||
+        e.keyCode === 229 ||
+        e.getModifierState("AltGraph")
+      )
+        return !e.defaultPrevented;
+      if (latest.current.visible === false) return false;
+      const id = e.code || e.key;
+      const cancel = () => {
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      };
+      if (e.type === "keypress") return encodedKeys.has(id) ? cancel() : true;
+      if (e.type === "keyup") {
+        if (consumed.delete(id)) return cancel();
+        encodedKeys.delete(id);
+      } else if (e.type === "keydown") {
+        const resolver = latest.current.onShortcut,
+          route = resolver?.(e, dispatch);
+        if (route === "handled") {
+          consumed.add(id);
+          return cancel();
+        }
+        const command = resolver ? undefined : terminalShortcut(e, mac);
+        // Cmd-V is a browser event: it can carry files unavailable to readText().
+        if (command === "terminal.paste" && mac) {
+          consumed.add(id);
+          return false;
+        }
+        if (command && dispatch(command)) {
+          consumed.add(id);
+          return cancel();
+        }
+      }
+      const text = kittyKey(kitty.flags(), e);
+      if (text !== undefined) {
+        if (e.type === "keydown") encodedKeys.add(id);
+        input(enc.encode(text));
+        return cancel();
+      }
+      return true;
+    });
+    el.addEventListener(
+      "paste",
+      (e) => {
+        const data = e.clipboardData;
+        if (!data) return;
+        const files = transferredFiles(data);
+        // Let xterm handle text-only paste, bracketed mode and platform line endings.
+        if (!files.length) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        doAsync(clip.files(files));
+      },
+      { ...opts, capture: true },
+    );
+    el.addEventListener(
+      "dragover",
+      (e) => {
+        if (e.dataTransfer?.types.includes("Files")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      },
+      opts,
+    );
+    el.addEventListener(
+      "drop",
+      (e) => {
+        if (!e.dataTransfer?.types.includes("Files")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (Array.from(e.dataTransfer.items).some((i) => i.webkitGetAsEntry?.()?.isDirectory)) {
+          report("Folder uploads are not supported. Drop individual files instead.");
+          return;
+        }
+        const files = transferredFiles(e.dataTransfer);
+        if (files.length) doAsync(clip.files(files));
+      },
+      opts,
+    );
+    let selecting = false;
+    const ownMenu = (e: MouseEvent) =>
+      e.shiftKey ||
+      latest.current.rightClick !== "program" ||
+      term.modes.mouseTrackingMode === "none";
+    el.addEventListener(
+      "mousedown",
+      (e) => {
+        if (e.button === 2 && ownMenu(e)) {
+          e.stopImmediatePropagation();
+          return;
+        }
+        if (e.button === 0) selecting = true;
+      },
+      { ...opts, capture: true },
+    );
+    el.addEventListener(
+      "mouseup",
+      (e) => {
+        if (e.button === 2 && ownMenu(e)) e.stopImmediatePropagation();
+      },
+      { ...opts, capture: true },
+    );
+    window.addEventListener(
+      "mouseup",
+      (e) => {
+        if (!selecting || e.button !== 0) return;
+        selecting = false;
+        if (
+          latest.current.settings?.copyOnSelect !== false &&
+          term.hasSelection() &&
+          navigator.clipboard?.writeText
+        )
+          doAsync(navigator.clipboard.writeText(term.getSelection()));
+      },
+      opts,
+    );
+    el.addEventListener(
+      "contextmenu",
+      (e) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!ownMenu(e)) return;
+        if (latest.current.onContextMenu)
+          latest.current.onContextMenu(address, e.clientX, e.clientY);
+        else {
+          const rect = el.getBoundingClientRect();
+          setMenu({
+            x: Math.max(0, Math.min(el.clientWidth - 100, e.clientX - rect.left)),
+            y: Math.max(0, Math.min(el.clientHeight - 100, e.clientY - rect.top)),
+          });
+        }
+      },
+      { ...opts, capture: true },
+    );
+    const unregister = latest.current.registerCommands?.(address, dispatch);
+    setStatus("正在连接…");
+    setEnd("");
+    setActivity("");
+    setMessage("");
+    const pendingWrites = new Set<() => void>();
+    const write = (bytes: Uint8Array | string) =>
+      new Promise<void>((resolve) => {
+        if (dom.signal.aborted) {
+          resolve();
+          return;
+        }
+        const finish = () => {
+          pendingWrites.delete(finish);
+          resolve();
+        };
+        pendingWrites.add(finish);
+        term.write(bytes, finish);
+      });
+    let replay = Promise.resolve();
+    void session.open(address, latest.current.attach, {
+      data: (bytes) => (replay = replay.then(() => graphics.write(bytes, write))),
+      ready() {
+        setStatus("");
+        latest.current.onStatus?.(address, "ready");
+        if (latest.current.focused && latest.current.visible !== false) term.focus();
+        scheduleView();
+      },
+      end(event) {
+        setEnd(event.kind);
+        setActivity("");
+        setStatus(
+          event.message ||
+            (event.kind === "lost"
+              ? "连接已断开；输入没有回放。"
+              : `终端已退出${event.code !== undefined ? `（${event.code}）` : ""}。`),
+        );
+        latest.current.onStatus?.(address, event.kind, event.message);
+        view();
+      },
+    });
+    return () => {
+      dom.abort();
+      themeObserver.disconnect();
+      media.removeEventListener?.("change", onMedia);
+      resizeObserver.disconnect();
+      io?.disconnect();
+      cancelAnimationFrame(measureFrame);
+      cancelAnimationFrame(viewFrame);
+      unregister?.();
+      if (viewed) latest.current.onViewed?.(address, false);
+      session.dispose();
+      for (const done of pendingWrites) done();
+      for (const sub of subs) sub.dispose();
+      search.dispose();
+      term.dispose();
+      ref.current = null;
+      el.replaceChildren();
+    };
+  }, [address, attempt]);
+  React.useLayoutEffect(() => {
+    ref.current?.view();
+    if (props.focused && props.visible !== false) ref.current?.term.focus();
+  }, [props.focused, props.visible]);
+  const settingsKey = appearanceKey(props.settings);
+  React.useEffect(() => {
+    const r = ref.current;
+    if (!r) return;
+    const options = appearance(props.settings);
+    Object.assign(r.term.options, options);
+    const char = charWidth(options.fontWeight, options.fontSize, options.fontFamily);
+    if (char) {
+      r.term.options.letterSpacing = Math.round(
+        char * (finite(props.settings?.cellWidth, 1, 0.8, 2) - 1),
+      );
+    }
+    r.measure();
+  }, [settingsKey, attempt]);
+  React.useEffect(() => {
+    if (find) ref.current?.find(query, false);
+  }, [find, query, attempt]);
+  return (
+    <section
+      className="hd-term"
+      aria-label={`Terminal ${address}`}
+      data-terminal={address}
+      data-scrollbars={props.settings?.paneScrollbars === false ? "hidden" : undefined}
+    >
+      {find && (
+        <div
+          className="hd-term-find"
+          role="search"
+          aria-label="搜索终端历史"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              closeSearch();
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              ref.current?.find(query, e.shiftKey);
+            }
+          }}
+        >
+          <IconSearch size={13} className="hd-search-icon" />
+          <input
+            ref={searchField}
+            type="search"
+            aria-label="在终端中查找"
+            placeholder="在终端中查找…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              rememberQuery(address, e.target.value);
+            }}
+          />
+          <small role="status">{match}</small>
+          <button
+            aria-label="上一个匹配"
+            title="上一个 (Shift+Enter)"
+            onClick={() => ref.current?.find(query, true)}
+          >
+            <IconChevronUp size={13} />
+          </button>
+          <button
+            aria-label="下一个匹配"
+            title="下一个 (Enter)"
+            onClick={() => ref.current?.find(query, false)}
+          >
+            <IconChevronDown size={13} />
+          </button>
+          <button aria-label="关闭查找" title="关闭 (Esc)" onClick={closeSearch}>
+            <IconClose size={13} />
+          </button>
+        </div>
+      )}
+      {(status || activity || message) && (
+        <div className="hd-term-status" role={message || end ? "alert" : "status"}>
+          <span>
+            {status || activity} {message}
+          </span>
+          {end === "lost" && <button onClick={retry}>重新连接</button>}
+          {message && (
+            <button aria-label="关闭终端提示" onClick={() => setMessage("")}>
+              <IconClose size={13} />
+            </button>
+          )}
+        </div>
+      )}
+      <div className="hd-term-stage">
+        <div ref={host} className="hd-term-host" />
+      </div>
+      {menu && (
+        <div
+          className="hd-term-menu"
+          aria-label="终端操作"
+          style={{ left: menu.x, top: menu.y }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setMenu(null);
+          }}
+        >
+          {(
+            [
+              ["search", "查找"],
+              ["copy", "复制选区"],
+              ["paste", "粘贴"],
+              ["select_all", "全选"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => {
+                ref.current?.dispatch("terminal." + k);
+                setMenu(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          <button onClick={() => setMenu(null)}>关闭</button>
+        </div>
+      )}
+    </section>
+  );
+}

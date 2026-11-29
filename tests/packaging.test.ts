@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile, stat, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const root = "bundle";
+const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+
+test("bundle manifest exports every runtime file the DSH loader requests", async () => {
+  assert.equal(manifest.name, "@local/dsh-herdr-workbench");
+  assert.equal(manifest.type, "module");
+  assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
+  assert.equal(manifest.dsh.client.platform, "web");
+  for (const target of [".", "./client", "./typert", "./remote", "./icon", "./package.json"]) {
+    const file = manifest.exports[target];
+    assert.equal(typeof file, "string", `missing export ${target}`);
+    assert.ok(existsSync(join(root, file)), `export ${target} -> ${file} is not packaged`);
+  }
+  for (const file of [
+    "dist/index.js",
+    "dist/client.js",
+    "dist/typert.js",
+    "dist/remote.js",
+    "dist/herdr-cli.js",
+  ])
+    assert.ok(existsSync(join(root, file)), `missing ${file}`);
+  const patch = await readFile(join(root, manifest.dsh.bundle.patch), "utf8");
+  assert.match(patch, /@local\/dsh-herdr-workbench/);
+  assert.match(patch, /id:\s*herdr-workbench/);
+});
+
+test("client bundle is a self-contained lazy CJS factory exporting the plugin", async () => {
+  const source = await readFile(join(root, "dist/client.js"), "utf8");
+  assert.match(
+    source,
+    /__ModuleLoader__\.load\(\{id:'@local\/dsh-herdr-workbench',factory\(require\)/,
+  );
+  assert.match(source, /return module\.exports;\}\}\);\s*$/);
+  // The loader supplies React; everything else is bundled, so no bare ESM import survives.
+  assert.ok(!/^\s*import\s+[^("]/m.test(source), "bundle still contains static imports");
+  assert.ok(source.includes('"slots","locale","remote"'), "inject list is not the expected one");
+  assert.ok(
+    source.includes("remote.herdrWorkbench") || source.includes('"remote."'),
+    "namespace injection is absent",
+  );
+  assert.ok(!source.includes("uiProbe"), "removed probe method is still referenced");
+});
+
+test("display metadata, icon and licenses are present and valid", async () => {
+  for (const locale of ["en", "zh"]) {
+    const json = JSON.parse(await readFile(join(root, "locale", locale + ".json"), "utf8"));
+    assert.ok(json.meta?.title?.length, `${locale} title`);
+    assert.ok(json.meta?.description?.length, `${locale} description`);
+    assert.equal(json.meta?.detail, "README.md", `${locale} detail`);
+    assert.ok(existsSync(join(root, json.meta.detail)), `${locale} detail file is packaged`);
+  }
+  const icon = await readFile(join(root, "icon.svg"), "utf8");
+  assert.match(icon.trimStart(), /^<svg[\s>]/);
+  assert.ok((await stat(join(root, "icon.svg"))).size <= 256 * 1024);
+  for (const file of ["Herdr-Apache-2.0.txt", "xterm.txt", "Zod.txt"])
+    assert.ok(existsSync(join(root, "licenses", file)), `missing license ${file}`);
+  const cli = await readFile(join(root, "dist/herdr-cli.js"), "utf8");
+  assert.match(cli.split("\n")[0], /^#!\/usr\/bin\/env node/);
+  assert.equal(manifest.bin["herdr-workbench"], "./dist/herdr-cli.js");
+  assert.ok(
+    (await readdir(join(root, "dist"))).every(
+      (f: string) => f.endsWith(".js") || f.endsWith(".map"),
+    ),
+  );
+});
+
+test("runtime code never embeds credentials, development paths, or test hooks", async () => {
+  const home = homedir();
+  for (const file of ["dist/index.js", "dist/client.js", "dist/herdr-cli.js", "dist/typert.js"]) {
+    const source = await readFile(join(root, file), "utf8");
+    assert.ok(!source.includes(home), `${file} leaks a local absolute path`);
+    assert.ok(!source.includes("__herdrProbe"), `${file} contains the removed probe`);
+    assert.ok(!/HERDR_DSH_TOKEN\s*[:=]\s*['"][^'"]+['"]/.test(source), `${file} embeds a token`);
+  }
+});

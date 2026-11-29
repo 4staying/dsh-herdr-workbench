@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Herdr 工作台",
+    "description": "在左栏打开工作台，连接已有的 herdr-core，组织分屏终端、查看 Agent、管理机器。离开视图不会结束终端。",
+    "detail": "README.md"
+  }
+}

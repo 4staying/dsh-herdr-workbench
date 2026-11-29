@@ -1,0 +1,1659 @@
+import * as React from "react";
+import releaseNotes from "../../_reference/herdr-app/CHANGELOG.md";
+import doneSound from "../../_reference/herdr-app/assets/sounds/done.mp3";
+import requestSound from "../../_reference/herdr-app/assets/sounds/request.mp3";
+import bundledPrograms from "../../_reference/herdr-app/defaults/programs.json";
+import { Api } from "../api.ts";
+import {
+  chromeNames,
+  normalizeChrome,
+  panes,
+  qualify,
+  renderChrome,
+  resetShipped,
+  updateChrome,
+  wakeTabForTerminal,
+  type ChromeRegion,
+  type LayoutNode,
+} from "../layout/index.ts";
+import { act, type Args, type Controls } from "../model/actions.ts";
+import { expandBinding, resolveKey } from "../model/keymap.ts";
+import { parseNotes, unseenNotes } from "../model/notes.ts";
+import { cleanPrefs, defaults, type Prefs } from "../model/prefs.ts";
+import { dismissToast, enqueueToast, type Toast } from "../model/toast.ts";
+import { Workspace, where } from "../model/workspace.ts";
+import {
+  AgentList,
+  PeekBar,
+  TerminalPane,
+  XTERM_CSS,
+  priority,
+  statusOf,
+  terminalTitle,
+  useAgentActivity,
+  type AgentAction,
+  type TerminalDispatch,
+} from "../surface/index.ts";
+import { Feedback, KeyHelp, Notes, Picker, Welcome } from "./Extras.tsx";
+import {
+  IconAlert,
+  IconChevronDown,
+  IconChevronRight,
+  IconChevronsLeft,
+  IconChevronsRight,
+  IconClose,
+  IconCommand,
+  IconFolder,
+  IconGear,
+  IconGrip,
+  IconLayers,
+  IconMaximize,
+  IconMinimize,
+  IconMore,
+  IconPanelLeft,
+  IconPlus,
+  IconPower,
+  IconRefresh,
+  IconSearch,
+  IconServer,
+  IconSpinner,
+  IconSplitDown,
+  IconSplitRight,
+  IconTerminal,
+  IconWorkbench,
+} from "./Icons.tsx";
+import { Modal, Prompt } from "./Modal.tsx";
+import { NodeView } from "./PaneTree.tsx";
+import { Launcher, Machines, Palette, Settings, Updates } from "./Panels.tsx";
+import { spaceGlyph } from "./space-badge.ts";
+import css from "./workbench.css";
+
+const stateZh: Record<string, string> = {
+  working: "工作中",
+  blocked: "需要你",
+  done: "完成",
+  idle: "空闲",
+};
+
+function stored<T>(k: string, f: T): T {
+  try {
+    return JSON.parse(localStorage.getItem("herdr." + k) ?? "null") ?? f;
+  } catch {
+    return f;
+  }
+}
+
+function persist(k: string, v: unknown) {
+  try {
+    localStorage.setItem("herdr." + k, JSON.stringify(v));
+  } catch {}
+}
+
+const txt = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function hasRegion(r: ChromeRegion | null, id: string): boolean {
+  if (!r) return false;
+  if (r.id === id) return true;
+  return r.children.some((c) => hasRegion(c, id));
+}
+
+function machineState(state?: string | null) {
+  return state === "connected"
+    ? "已连接"
+    : state === "needs_login"
+      ? "需要登录"
+      : state === "offline"
+        ? "离线"
+        : (state ?? "");
+}
+
+const WorkbenchStyles = React.memo(function WorkbenchStyles() {
+  return <style>{css + "\n" + XTERM_CSS}</style>;
+});
+
+export function Workbench({ api, t }: { api: Api; t: (s: string) => string }) {
+  const w = React.useMemo(() => new Workspace(api), [api]);
+  React.useSyncExternalStore(w.subscribe, w.snapshot);
+  const [id] = React.useState(() => crypto.randomUUID());
+  const notes = React.useMemo(() => parseNotes(releaseNotes), []);
+  const [seenNotes, setSeenNotes] = React.useState<string>(() => stored("notes.seen", ""));
+  const latestNote = notes[0]?.version;
+  const hasUnseenNotes = unseenNotes(notes, seenNotes || undefined).length > 0;
+  const root = React.useRef<HTMLElement>(null);
+  const [modal, M] = React.useState(""),
+    [detail, D] = React.useState<Args>({}),
+    [question, Q] = React.useState<{
+      text: string;
+      value?: string;
+      answer: (value: string | null) => void;
+    } | null>(null);
+  const [prefs, F] = React.useState<Prefs>(() => cleanPrefs(stored("preferences", null))),
+    [chrome, C] = React.useState(() => normalizeChrome(stored("chrome", null as unknown))),
+    [msg, Msg] = React.useState(""),
+    [toasts, setToasts] = React.useState<Toast[]>([]),
+    [viewed, V] = React.useState<string[]>([]);
+  const [sidebarMode, setSidebarModeState] = React.useState<"open" | "rail" | "hidden">(() => {
+    const saved = stored<string>("sidebar.mode", "open");
+    return saved === "rail" || saved === "hidden" ? saved : "open";
+  });
+  const [sidebarWidth, setSidebarWidthState] = React.useState<number>(() => {
+    const saved = stored<number>("sidebar.width", 238);
+    return typeof saved === "number" && Number.isFinite(saved)
+      ? Math.max(180, Math.min(380, saved))
+      : 238;
+  });
+  const lastVisibleMode = React.useRef<"open" | "rail">(sidebarMode === "rail" ? "rail" : "open");
+  const sidebarEl = React.useRef<HTMLDivElement>(null);
+  const [foldedMachines, setFoldedMachines] = React.useState<Set<string>>(() => new Set());
+  const [spacesFolded, setSpacesFolded] = React.useState(false);
+  const setSidebarMode = React.useCallback((mode: "open" | "rail" | "hidden") => {
+    if (mode !== "hidden") lastVisibleMode.current = mode;
+    persist("sidebar.mode", mode);
+    setSidebarModeState(mode);
+  }, []);
+  const setSidebarWidth = React.useCallback((width: number) => {
+    const clamped = Math.max(180, Math.min(380, Math.round(width)));
+    persist("sidebar.width", clamped);
+    setSidebarWidthState(clamped);
+  }, []);
+  const toggleSidebarVisibility = React.useCallback(() => {
+    setSidebarMode(sidebarMode === "hidden" ? lastVisibleMode.current : "hidden");
+  }, [sidebarMode, setSidebarMode]);
+  const toggleMachineFold = (machine: string) =>
+    setFoldedMachines((prev) => {
+      const next = new Set(prev);
+      if (next.has(machine)) next.delete(machine);
+      else next.add(machine);
+      return next;
+    });
+  const commands = React.useRef(new Map<string, TerminalDispatch[]>()),
+    order = React.useRef<string[]>([]),
+    focusAddr = React.useRef<string | undefined>(undefined),
+    askPending = React.useRef<((v: string | null) => void) | null>(null),
+    runner = React.useRef<(c: string, a: Args, script?: boolean) => Promise<any>>(async () => null);
+  const { s, t: tab, p, v, d } = w.selection,
+    m = w.machine;
+  const online = w.phase === "online",
+    allowed = online && w.docs.has(m) && !w.failures.has(m);
+  const tracked = useAgentActivity({
+    terminals: w.terms,
+    viewed: modal || question ? [] : viewed,
+    disabled: !online,
+    onError: (e) => w.report(e),
+    onSeen: (address, turn) =>
+      api.call("label", {
+        terminal: address,
+        labels: { "herdr.seen": String(turn) },
+      }),
+    onNotice: (n) => {
+      const [machine, local] = where(n.address);
+      w.setScreen(machine, wakeTabForTerminal(w.screen(machine), w.doc(machine), local));
+      w.changed();
+      if (n.toast)
+        setToasts((prev) =>
+          enqueueToast(prev, {
+            id: crypto.randomUUID(),
+            address: n.address,
+            kind: n.kind,
+            at: Date.now(),
+          }),
+        );
+      if (prefs.sounds) {
+        const audio = new Audio(n.kind === "blocked" ? requestSound : doneSound);
+        void audio.play().catch(() => {});
+      }
+      if (
+        n.toast &&
+        prefs.alerts &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        const alert = new Notification(`Herdr · ${n.kind}`, {
+          body: n.address,
+        });
+        alert.onclick = () => {
+          window.focus();
+          void runner.current("agent.focus", { terminal: n.address }).catch(() => {});
+          alert.close();
+        };
+      }
+    },
+  });
+  const termIndex = React.useMemo(() => {
+    const byAddress = new Map<string, (typeof w.terms)[number]>();
+    const statusByAddress = new Map<string, string>();
+    const tabRank = new Map<string, number>();
+    const tabBest = new Map<string, string>();
+    const spaceRank = new Map<string, number>();
+    const spaceBest = new Map<string, string>();
+    const live: string[] = [];
+    let agents = 0;
+    let blocked = 0;
+    let working = 0;
+    let urgentAddress: string | undefined;
+    for (const term of w.terms) {
+      live.push(term.address);
+      byAddress.set(term.address, term);
+      const resolved = statusOf(term, tracked.get(term.address)?.seen);
+      if (!resolved) continue;
+      statusByAddress.set(term.address, resolved);
+      agents++;
+      if (resolved === "blocked") {
+        blocked++;
+        urgentAddress ??= term.address;
+      } else if (resolved === "working") {
+        working++;
+      }
+      const value = priority[resolved] ?? 0;
+      if (term.tab && value > (tabRank.get(term.tab) ?? 0)) {
+        tabRank.set(term.tab, value);
+        tabBest.set(term.tab, resolved);
+      }
+      if (term.space && value > (spaceRank.get(term.space) ?? 0)) {
+        spaceRank.set(term.space, value);
+        spaceBest.set(term.space, resolved);
+      }
+    }
+    return {
+      live,
+      byAddress,
+      statusByAddress,
+      tabBest,
+      spaceBest,
+      agents,
+      blocked,
+      working,
+      urgentAddress,
+    };
+  }, [w.terms, tracked]);
+  const rawByAddress = React.useMemo(
+    () => new Map(w.raw.map((r) => [r.address as string, r])),
+    [w.raw],
+  );
+  const live = termIndex.live;
+  const peek = v.peek ? termIndex.byAddress.get(v.peek) : undefined;
+  const zoom = tab ? v.tabs[tab.id]?.zoomed : null;
+  const popup = (name: string, args: Args = {}) => {
+    if (name === "app.whats_new" && latestNote) {
+      persist("notes.seen", latestNote);
+      setSeenNotes(latestNote);
+    }
+    M(name);
+    D(args);
+  };
+  const setPrefs = (p: Prefs) => {
+    persist("preferences", p);
+    F(p);
+  };
+  const ask = (text: string, value?: string) =>
+    new Promise<string | null>((resolve) => {
+      if (askPending.current) askPending.current(null);
+      const answer = (v: string | null) => {
+        askPending.current = null;
+        Q(null);
+        resolve(v);
+      };
+      askPending.current = answer;
+      Q({ text, value, answer });
+    });
+  function dismiss() {
+    if (question) question.answer(null);
+    else if (modal) M("");
+    else if (peek) w.view({ type: "terminal.peek", terminal: null });
+  }
+  function measure() {
+    return new Map(
+      Array.from(root.current?.querySelectorAll<HTMLElement>("[data-hd-node]") ?? [], (el) => [
+        el.dataset.hdNode!,
+        el.getBoundingClientRect(),
+      ]),
+    );
+  }
+  function runChrome(command: string, a: Args) {
+    const next = updateChrome(chrome, { type: command, ...a } as any);
+    persist("chrome", next);
+    C(next);
+    return { layouts: chromeNames(next) };
+  }
+  const ui: Controls = {
+    ask,
+    dialog: popup,
+    modal: () => modal,
+    dismiss,
+    term: (a) =>
+      (focusViewer.current?.address === a && viewerCommands.current.get(focusViewer.current.key)) ||
+      commands.current.get(a)?.at(-1),
+    nonModelFocus: () =>
+      !!peek ||
+      !!(
+        focusViewer.current &&
+        !focusViewer.current.model &&
+        viewerCommands.current.has(focusViewer.current.key)
+      ),
+    scriptScreen: () => ({
+      zoom: prefs.zoom,
+      fontSize: prefs.fontSize ?? 14,
+      uiFontSize: 13,
+      layout: chrome.name,
+      focusedPane: p ? qualify(p.id, m) : null,
+      agent: composedAgent ?? null,
+      agentOrder: order.current,
+      overlays: modal ? [modal] : [],
+      floats: {},
+      errors: w.error ? [w.error] : [],
+    }),
+    focusAddr: () =>
+      peek
+        ? peek.address
+        : focusAddr.current && commands.current.has(focusAddr.current)
+          ? focusAddr.current
+          : undefined,
+    order: () => order.current,
+    measure,
+    chrome: runChrome,
+    zoom: (delta) =>
+      setPrefs({
+        ...prefs,
+        zoom:
+          delta === null
+            ? 1
+            : Math.min(3, Math.max(0.5, Math.round((prefs.zoom + delta) * 10) / 10)),
+      }),
+    reset: () => {
+      persist("preferences.backup", prefs);
+      persist("chrome.backup", chrome);
+      setPrefs({ ...prefs, keys: defaults().keys });
+      const c = resetShipped(chrome);
+      persist("chrome", c);
+      C(c);
+      M("");
+      Msg("已备份并恢复默认布局；个人布局保留。快捷键已恢复默认。");
+    },
+  };
+  const run = async (c: string, a: Args = {}, script = false) => {
+    try {
+      return await act(w, ui, c, a, script);
+    } catch (e) {
+      w.report(e);
+      throw e;
+    }
+  };
+  runner.current = run;
+  const fire = (c: string, a: Args = {}) => {
+    void run(c, a).catch(() => {});
+  };
+
+  React.useEffect(() => {
+    // Display names for agents/pane headers: Host merges programs.json; the
+    // bundled table is the fallback for an older Host or a bad file.
+    void (async () => {
+      try {
+        const value = await api.call("programs", {});
+        if (value?.programs) w.setPrograms(value.programs);
+        else w.setPrograms(bundledPrograms.programs);
+      } catch {
+        try {
+          w.setPrograms(bundledPrograms.programs);
+        } catch {}
+      }
+    })();
+    if (sessionStorage.getItem("herdr.connected") === "true") void w.connect();
+    return () => {
+      askPending.current?.(null);
+      w.disconnect();
+    };
+  }, [w]);
+  React.useEffect(() => {
+    const life = new AbortController();
+    const serve = async () => {
+      try {
+        const stream = await api.stream("screen", { id }, life.signal);
+        try {
+          for await (const r of stream) {
+            if (!r.ticket) continue;
+            let ok = true,
+              value: any;
+            try {
+              value = (await runner.current(r.command, r.args, true)) ?? null;
+            } catch (e) {
+              ok = false;
+              value = txt(e);
+            }
+            if (!life.signal.aborted)
+              await api.call("reply", {
+                id,
+                ticket: r.ticket,
+                ok,
+                value: JSON.parse(JSON.stringify(value)),
+              });
+          }
+        } finally {
+          stream.dispose();
+        }
+      } catch (e) {
+        if (!life.signal.aborted) Msg("脚本通道不可用：" + txt(e));
+      }
+    };
+    void serve();
+    return () => life.abort();
+  }, [api, id]);
+  const register = React.useCallback((a: string, f: TerminalDispatch) => {
+    commands.current.set(a, [...(commands.current.get(a) ?? []), f]);
+    return () => {
+      const l = commands.current.get(a)?.filter((x) => x !== f) ?? [];
+      if (l.length) commands.current.set(a, l);
+      else commands.current.delete(a);
+    };
+  }, []);
+  const viewCounts = React.useRef(new Map<string, number>());
+  const focusViewer = React.useRef<{ key: string; address: string; model: boolean } | null>(null);
+  const viewerCommands = React.useRef(new Map<string, TerminalDispatch>());
+  const onViewed = React.useCallback((a: string, on: boolean) => {
+    const map = viewCounts.current,
+      n = map.get(a) ?? 0;
+    if (on) map.set(a, n + 1);
+    else if (n > 1) map.set(a, n - 1);
+    else map.delete(a);
+    if ((on && !n) || (!on && n === 1)) V([...map.keys()]);
+  }, []);
+  const shortcut = (
+    ev: KeyboardEvent,
+    dispatch?: TerminalDispatch,
+  ): "handled" | "terminal" | undefined => {
+    if (question || modal) return;
+    const bind = resolveKey(ev, prefs.keys, !!dispatch, chrome.name);
+    if (!bind) return;
+    if (bind === "terminal") return "terminal";
+    let expanded;
+    try {
+      expanded = expandBinding(bind);
+    } catch (e) {
+      w.report(e);
+      return "handled";
+    }
+    const { command, args } = expanded;
+    if (
+      ["window.minimize", "window.close", "app.quit", "app.hide", "app.hide_others"].includes(
+        command,
+      )
+    )
+      return "terminal";
+    if (dispatch && (command.startsWith("terminal.") || command === "send")) {
+      if (dispatch(command, args)) return "handled";
+      if (command === "terminal.copy" || command === "terminal.paste_image") return "terminal";
+    }
+    fire(command, args);
+    return "handled";
+  };
+  const action = async (kind: AgentAction, address: string) => {
+    const term = w.terms.find((r) => r.address === address);
+    if (!term) throw Error("Terminal closed");
+    if (kind === "focus" || kind === "peek")
+      await run(kind === "focus" ? "agent.focus" : "terminal.peek", {
+        terminal: address,
+      });
+    else if (kind === "pin" || kind === "unpin")
+      await run("terminal.pin", { terminal: address, pinned: kind === "pin" });
+    else if (kind === "unread") {
+      if (term.turn)
+        await api.call("label", {
+          terminal: address,
+          labels: { "herdr.seen": String(term.turn - 1) },
+        });
+    } else
+      await run(kind === "park" ? "terminal.park" : "terminal.keep", {
+        terminal: address,
+        ...(kind === "park"
+          ? {}
+          : {
+              place: kind === "keep" ? "tab" : kind === "keep-right" ? "right" : "down",
+            }),
+      });
+  };
+  const start = () => {
+    sessionStorage.setItem("herdr.connected", "true");
+    void w.connect();
+  };
+  const stop = () => {
+    sessionStorage.removeItem("herdr.connected");
+    w.disconnect();
+  };
+  const addressOf = (n: LayoutNode) =>
+    v.shown[n.id] || (n.content?.terminal ? qualify(n.content.terminal, m) : "");
+  const terminal = (
+    address: string,
+    pane?: LayoutNode,
+    overlay = false,
+    viewer = overlay ? "peek" : pane ? "pane:" + pane.id : "block:" + address,
+  ) => (
+    <TerminalPane
+      key={address}
+      address={address}
+      attach={api.attach}
+      pasteFiles={api.pasteFiles}
+      focused={(!peek || overlay) && !modal && !question && (overlay || p?.id === pane?.id)}
+      visible={!modal && !question && (overlay || !peek)}
+      liveAddresses={live}
+      onViewed={onViewed}
+      registerCommands={(a, f) => {
+        const remove = register(a, f);
+        viewerCommands.current.set(viewer, f);
+        return () => {
+          remove();
+          if (viewerCommands.current.get(viewer) === f) viewerCommands.current.delete(viewer);
+        };
+      }}
+      onShortcut={shortcut}
+      settings={prefs}
+      onPeek={(a) => fire("terminal.peek", { terminal: a })}
+      onPathLink={async (a, path) => {
+        if (a.includes("/")) {
+          Msg(`远端路径 ${a} · ${path}，未打开本机文件`);
+          return;
+        }
+        const result = await api.call("revealLocalLink", { terminal: a, path });
+        Msg(`已在文件管理器中显示 ${result.path}`);
+      }}
+      rightClick={
+        rawByAddress.get(address)?.labels?.["herdr.right-click"] === "program" ? "program" : "menu"
+      }
+      onFocus={() => {
+        focusAddr.current = address;
+        focusViewer.current = { address, key: viewer, model: !!pane };
+        if (pane && w.selection.p?.id !== pane.id) w.view({ type: "pane.focus", pane: pane.id });
+      }}
+      onContextMenu={(a) => popup("menu", { address: a, viewer, pane: pane?.id, machine: m })}
+    />
+  );
+
+  function leaf(n: LayoutNode) {
+    const address = addressOf(n);
+    const record = address ? termIndex.byAddress.get(address) : undefined;
+    const label =
+      n.title || (record ? terminalTitle(record) : "") || address || n.content?.mod || n.type;
+    const cwd = address ? w.cwd(address) : undefined;
+    const status = address ? termIndex.statusByAddress.get(address) : undefined;
+    const isZoomed = zoom === n.id;
+    return (
+      <>
+        <header
+          className="hd-pane-head"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            popup("menu", { address, viewer: "pane:" + n.id, pane: n.id, machine: m });
+          }}
+        >
+          <button
+            className="hd-grip"
+            title="拖动以交换或分屏"
+            draggable={!zoom && n.movable !== false}
+            onDragStart={(e) => e.dataTransfer.setData("herdr/pane", n.id)}
+          >
+            <IconGrip size={13} />
+          </button>
+          <span className="hd-pane-icon" aria-hidden="true">
+            {address ? <IconTerminal size={13} /> : <IconLayers size={13} />}
+          </span>
+          <button
+            className="hd-name"
+            onClick={() => w.view({ type: "pane.focus", pane: n.id })}
+            onDoubleClick={() => fire("pane.rename", { pane: n.id })}
+          >
+            {label}
+          </button>
+          {(cwd || address) && (
+            <small className="hd-pane-meta" title={cwd ? `${cwd} (${address})` : address}>
+              {cwd || address}
+            </small>
+          )}
+          <span className="hd-spacer" />
+          {status === "working" && (
+            <span className="hd-agent-badge-working" title="工作中">
+              <IconSpinner size={12} />
+            </span>
+          )}
+          {status === "blocked" && <span className="hd-status-pill hd-status-blocked">需要你</span>}
+          {status === "done" && <span className="hd-tab-dot" data-status="done" title="完成" />}
+          <div className="hd-pane-tools">
+            {address && (
+              <>
+                <button
+                  title="向右分屏"
+                  aria-label="向右分屏"
+                  onClick={() => fire("pane.split", { pane: n.id, direction: "right" })}
+                >
+                  <IconSplitRight size={13} />
+                </button>
+                <button
+                  title="向下分屏"
+                  aria-label="向下分屏"
+                  onClick={() => fire("pane.split", { pane: n.id, direction: "down" })}
+                >
+                  <IconSplitDown size={13} />
+                </button>
+              </>
+            )}
+            <button
+              title={isZoomed ? "还原窗格" : "放大窗格"}
+              aria-label={isZoomed ? "还原窗格" : "放大窗格"}
+              onClick={() => fire("pane.zoom", { pane: n.id })}
+            >
+              {isZoomed ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
+            </button>
+            <button
+              title="窗格操作"
+              aria-label="窗格操作"
+              onClick={() =>
+                popup("menu", { address, viewer: "pane:" + n.id, pane: n.id, machine: m })
+              }
+            >
+              <IconMore size={13} />
+            </button>
+          </div>
+        </header>
+        {!address ? (
+          <div className="hd-empty hd-empty-compact">
+            <div className="hd-emblem hd-emblem-sm">
+              <IconLayers size={20} />
+            </div>
+            <strong>{n.content?.mod || n.type}</strong>
+            <p>原布局内容已保留；不执行 Herdr Mod。</p>
+          </div>
+        ) : !online ? (
+          <div className="hd-empty hd-empty-compact">
+            <p>连接中断 · 终端仍在 core 中运行</p>
+          </div>
+        ) : (
+          terminal(address, n)
+        )}
+      </>
+    );
+  }
+
+  function tile() {
+    if (!tab)
+      return (
+        <div className="hd-empty hd-empty-canvas">
+          <div className="hd-emblem">
+            <IconLayers size={24} />
+          </div>
+          <h2>{t("noSpace")}</h2>
+          <p>{w.failures.get(m) || t("spaceHint")}</p>
+          <div className="hd-empty-actions">
+            <button
+              disabled={!allowed}
+              className="hd-primary"
+              onClick={() => popup("launch", { kind: "space" })}
+            >
+              <IconPlus size={14} />
+              <span>{t("newSpace")}</span>
+            </button>
+          </div>
+        </div>
+      );
+    const node = zoom ? (panes(tab.root).find((n) => n.id === zoom) ?? tab.root) : tab.root;
+    return <NodeView node={node} w={w} tab={tab.id} leaf={leaf} zoom={!!zoom} activePane={p?.id} />;
+  }
+
+  const spaceName = (sp: any, machine = m) => w.spaceDisplayName(sp, machine);
+
+  function spaces() {
+    const allMachines = ["", ...w.machines.map((r) => r.name).sort()];
+    const multiMachine = allMachines.length > 1;
+    const totalSpaces = allMachines.reduce((n, machine) => n + w.doc(machine).spaces.length, 0);
+    return (
+      <section className={`hd-spaces${spacesFolded ? " hd-section-collapsed" : ""}`}>
+        <header>
+          <button
+            type="button"
+            className="hd-section-toggle"
+            aria-expanded={!spacesFolded}
+            onClick={() => setSpacesFolded((v) => !v)}
+          >
+            {spacesFolded ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
+            <b>空间</b>
+            {totalSpaces > 0 && <small className="hd-section-count">{totalSpaces}</small>}
+          </button>
+          <button
+            className="hd-mini-icon-btn"
+            title={t("newSpace")}
+            aria-label={t("newSpace")}
+            disabled={!allowed}
+            onClick={() => popup("launch", { kind: "space" })}
+          >
+            <IconPlus size={13} />
+          </button>
+          <button
+            className="hd-mini-icon-btn"
+            title="缩为图标窄栏"
+            aria-label="缩为图标窄栏"
+            onClick={() => setSidebarMode("rail")}
+          >
+            <IconChevronsLeft size={13} />
+          </button>
+        </header>
+        {!spacesFolded && (
+          <div className="hd-spaces-list">
+            {allMachines.map((machine) => {
+              const info = machine ? w.machines.find((r) => r.name === machine) : undefined;
+              const state = machine ? info?.state : online ? "connected" : "offline";
+              const machineSpaces = w.doc(machine).spaces;
+              const isFolded = foldedMachines.has(machine);
+              return (
+                <div key={machine} className="hd-machine">
+                  {(multiMachine || info) && (
+                    <button
+                      className="hd-machine-name"
+                      aria-expanded={!isFolded}
+                      aria-pressed={m === machine}
+                      onClick={() => {
+                        w.select(machine);
+                        toggleMachineFold(machine);
+                      }}
+                    >
+                      {isFolded ? (
+                        <IconChevronRight size={10} className="hd-machine-chev" />
+                      ) : (
+                        <IconChevronDown size={10} className="hd-machine-chev" />
+                      )}
+                      <span
+                        className="hd-machine-dot"
+                        data-state={state ?? "offline"}
+                        aria-hidden="true"
+                      />
+                      <span className="hd-machine-label">{machine || t("local")}</span>
+                      {machine && info?.state !== "connected" && (
+                        <small>{machineState(info?.state)}</small>
+                      )}
+                      {isFolded && machineSpaces.length > 0 && (
+                        <small className="hd-section-count">{machineSpaces.length}</small>
+                      )}
+                      {machine && info?.keeps_running_after_logout === false && (
+                        <span
+                          className="hd-machine-warn"
+                          title="登出后进程可能停止；请管理员启用 loginctl linger"
+                          aria-label="此机可能在登出后停止进程"
+                        >
+                          <IconAlert size={11} />
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {!isFolded &&
+                    machineSpaces.map((sp, i) => {
+                      const name = spaceName(sp, machine);
+                      const active = m === machine && s?.id === sp.id;
+                      const status = spaceStatus(machine, sp.id);
+                      return (
+                        <div
+                          key={sp.id}
+                          className="hd-space-row"
+                          data-active={active ? "true" : undefined}
+                          draggable
+                          onDragStart={(e) =>
+                            e.dataTransfer.setData(
+                              "herdr/space",
+                              JSON.stringify({ machine, id: sp.id }),
+                            )
+                          }
+                          onDragOver={(e) => {
+                            if (e.dataTransfer.types.includes("herdr/space")) e.preventDefault();
+                          }}
+                          onDrop={(e) => {
+                            const data = e.dataTransfer.getData("herdr/space");
+                            if (!data) return;
+                            let x: { machine?: string; id?: string };
+                            try {
+                              x = JSON.parse(data);
+                            } catch {
+                              return;
+                            }
+                            if (machine === x.machine && x.id)
+                              void w
+                                .commit({ type: "space.move", id: x.id, index: i + 1 }, machine)
+                                .catch((e) => w.report(e));
+                          }}
+                        >
+                          <span className="hd-space-icon" aria-hidden="true">
+                            <IconFolder size={15} />
+                          </span>
+                          <button
+                            className="hd-name"
+                            title={name}
+                            aria-pressed={active}
+                            onClick={() => {
+                              w.select(machine);
+                              w.view({ type: "space.select", id: sp.id });
+                            }}
+                            onDoubleClick={() => {
+                              w.select(machine);
+                              fire("space.rename", { id: sp.id });
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              w.select(machine);
+                              popup("space-menu", { id: sp.id });
+                            }}
+                          >
+                            {name}
+                          </button>
+                          {sp.tabs.length > 1 && (
+                            <small className="hd-count">{sp.tabs.length}</small>
+                          )}
+                          {(status === "blocked" || status === "done") && (
+                            <span
+                              className="hd-tab-dot"
+                              data-status={status}
+                              title={stateZh[status] ?? status}
+                              aria-label={`Space has an agent ${status}`}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  {info?.state === "needs_login" && (
+                    <button className="hd-login-pill" onClick={() => popup("machines")}>
+                      <IconAlert size={12} />
+                      <span>需要登录 · 查看指引</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function railSidebar() {
+    const allMachines = ["", ...w.machines.map((r) => r.name).sort()];
+    return (
+      <div className="hd-rail-bar">
+        <button
+          className="hd-rail-btn"
+          title="展开侧栏"
+          aria-label="展开侧栏"
+          onClick={() => setSidebarMode("open")}
+        >
+          <IconChevronsRight size={14} />
+        </button>
+        <div className="hd-rail-spaces">
+          {allMachines.map((machine, mi) => {
+            const machineSpaces = w.doc(machine).spaces;
+            if (!machineSpaces.length) return null;
+            return (
+              <React.Fragment key={machine}>
+                {mi > 0 && <span className="hd-rail-sep" aria-hidden="true" />}
+                {machineSpaces.map((sp) => {
+                  const name = spaceName(sp, machine);
+                  const active = m === machine && s?.id === sp.id;
+                  const status = spaceStatus(machine, sp.id);
+                  return (
+                    <button
+                      key={sp.id}
+                      className="hd-rail-space"
+                      data-active={active ? "true" : undefined}
+                      title={`${machine || t("local")} / ${name}（${sp.tabs.length}）`}
+                      aria-label={name}
+                      aria-pressed={active}
+                      onClick={() => {
+                        w.select(machine);
+                        w.view({ type: "space.select", id: sp.id });
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        w.select(machine);
+                        popup("space-menu", { id: sp.id });
+                      }}
+                    >
+                      <span className="hd-rail-glyph">{spaceGlyph(name)}</span>
+                      {(status === "blocked" || status === "done") && (
+                        <span className="hd-rail-dot" data-status={status} />
+                      )}
+                    </button>
+                  );
+                })}
+              </React.Fragment>
+            );
+          })}
+          <button
+            className="hd-rail-btn"
+            disabled={!allowed}
+            title={t("newSpace")}
+            aria-label={t("newSpace")}
+            onClick={() => popup("launch", { kind: "space" })}
+          >
+            <IconPlus size={14} />
+          </button>
+        </div>
+        <div className="hd-rail-foot">
+          <button
+            className={`hd-rail-agent-badge${termIndex.blocked ? " hd-urgent" : ""}`}
+            title={
+              termIndex.blocked
+                ? `${termIndex.blocked} 个代理需要你`
+                : termIndex.working
+                  ? `${termIndex.working} 个代理工作中`
+                  : `${termIndex.agents} 个代理`
+            }
+            onClick={() => {
+              if (termIndex.urgentAddress)
+                fire("agent.focus", { terminal: termIndex.urgentAddress });
+              else setSidebarMode("open");
+            }}
+          >
+            {termIndex.working > 0 && !termIndex.blocked ? (
+              <IconSpinner size={12} />
+            ) : (
+              <span>{termIndex.blocked || termIndex.agents}</span>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const tabStatus = (id: string): string | null => termIndex.tabBest.get(qualify(id, m)) ?? null;
+  const spaceStatus = (machine: string, id: string): string | null =>
+    termIndex.spaceBest.get(qualify(id, machine)) ?? null;
+
+  function tabs() {
+    const settledCount = s?.tabs.filter((x) => v.tabs[x.id]?.settled).length ?? 0;
+    return (
+      <nav className="hd-tabs" aria-label="Tabs">
+        {s?.tabs
+          .filter((x) => !v.tabs[x.id]?.settled)
+          .map((x) => {
+            const active = x.id === tab?.id;
+            const status = tabStatus(x.id);
+            return (
+              <div
+                key={x.id}
+                className="hd-tab"
+                data-active={active ? "true" : undefined}
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData("herdr/tab", x.id)}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes("herdr/tab")) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  const id = e.dataTransfer.getData("herdr/tab");
+                  if (id) fire("tab.move", { id, index: s.tabs.indexOf(x) + 1 });
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  popup("tab-menu", { id: x.id });
+                }}
+              >
+                <button
+                  className="hd-tab-trigger"
+                  aria-pressed={active}
+                  onClick={() => w.view({ type: "tab.select", id: x.id })}
+                  onDoubleClick={() => fire("tab.rename", { id: x.id })}
+                >
+                  <span className="hd-tab-label">
+                    {x.name ||
+                      (() => {
+                        const firstPane = panes(x.root).find((n) => n.content?.terminal);
+                        if (!firstPane?.content?.terminal) return "";
+                        const rec = termIndex.byAddress.get(qualify(firstPane.content.terminal, m));
+                        return firstPane.title || (rec ? terminalTitle(rec) : "");
+                      })() ||
+                      s.tabs.indexOf(x) + 1}
+                  </span>
+                  {status === "working" ? (
+                    <span className="hd-agent-badge-working" title="工作中">
+                      <IconSpinner size={11} />
+                    </span>
+                  ) : status && ["blocked", "done"].includes(status) ? (
+                    <span
+                      className="hd-tab-dot"
+                      data-status={status}
+                      title={stateZh[status] ?? status}
+                      aria-label={`Agent ${status}`}
+                    />
+                  ) : null}
+                </button>
+                <button
+                  className="hd-tab-close"
+                  aria-label="关闭标签页"
+                  title="关闭标签页"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    fire("tab.close", { id: x.id });
+                  }}
+                >
+                  <IconClose size={11} />
+                </button>
+              </div>
+            );
+          })}
+        <button
+          className="hd-tab-add"
+          disabled={!allowed}
+          aria-label={t("newTab")}
+          title={t("newTab")}
+          onClick={() => popup("launch", { kind: "tab" })}
+        >
+          <IconPlus size={14} />
+        </button>
+        {settledCount > 0 && (
+          <button className="hd-tab-settled" onClick={() => popup("picker")}>
+            已收起 · {settledCount}
+          </button>
+        )}
+      </nav>
+    );
+  }
+
+  const onAgentOrder = React.useCallback((x: string[]) => {
+    order.current = x;
+  }, []);
+
+  function agents() {
+    return (
+      <AgentList
+        terminals={w.terms}
+        tracked={tracked}
+        focused={peek ? peek.address : p ? addressOf(p) : null}
+        viewed={viewed}
+        onOrder={onAgentOrder}
+        onAction={action}
+      />
+    );
+  }
+
+  const statusBarContent = (
+    <>
+      <span className="hd-status-crumb">
+        <span>{m || t("local")}</span>
+        <span className="hd-sep">/</span>
+        <span>{s ? spaceName(s) : "—"}</span>
+        <span className="hd-sep">/</span>
+        <span className="hd-status-tab">{tab?.name || p?.content?.terminal || "—"}</span>
+      </span>
+      <span className="hd-status-counts">
+        {w.terms.length} 终端 · {termIndex.agents} 代理
+      </span>
+      <span className="hd-spacer" />
+      <button
+        onClick={() => void w.refreshMachines(w.live?.signal).catch((e) => w.report(e))}
+        title={t("refresh")}
+      >
+        <IconRefresh size={12} />
+        <span>{t("refresh")}</span>
+      </button>
+      <button onClick={stop} title={t("disconnect")}>
+        <IconPower size={12} />
+        <span>{t("disconnect")}</span>
+      </button>
+    </>
+  );
+
+  const composedAgent = [
+    focusAddr.current,
+    p?.content?.terminal && qualify(p.content.terminal, m),
+    ...order.current,
+    ...live,
+  ].find((a) => a && termIndex.byAddress.get(a)?.status);
+
+  function region(r: ChromeRegion): React.ReactNode {
+    if (r.id === "sidebar") {
+      if (sidebarMode === "hidden") return null;
+      if (sidebarMode === "rail") {
+        return (
+          <div
+            key={r.id}
+            data-region="sidebar"
+            data-sidebar-mode="rail"
+            className="hd-region hd-kind-column hd-rail"
+            style={{ flex: "0 0 48px" }}
+          >
+            {railSidebar()}
+          </div>
+        );
+      }
+      const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        const el = sidebarEl.current;
+        if (!el) return;
+        const startX = e.clientX;
+        const startWidth = el.getBoundingClientRect().width;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        el.dataset.resizing = "true";
+        let latest = startWidth;
+        const onMove = (ev: PointerEvent) => {
+          latest = startWidth + (ev.clientX - startX);
+          if (latest < 120) {
+            el.style.flexBasis = "48px";
+          } else {
+            el.style.flexBasis = `${Math.max(180, Math.min(380, latest))}px`;
+          }
+        };
+        const onUp = () => {
+          delete el.dataset.resizing;
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          if (latest < 120) setSidebarMode("rail");
+          else setSidebarWidth(latest);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      };
+      return (
+        <div
+          key={r.id}
+          ref={sidebarEl}
+          data-region="sidebar"
+          data-sidebar-mode="open"
+          className="hd-region hd-kind-column hd-rail"
+          style={{ flex: `0 0 ${sidebarWidth}px` }}
+        >
+          {r.children.filter((c) => c.id !== "brand" && c.id !== "sidebar-footer").map(region)}
+          <div
+            className="hd-sidebar-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整侧栏宽度"
+            title="拖动调整宽度，拉窄可缩为图标栏"
+            onPointerDown={startResize}
+            onDoubleClick={() => setSidebarWidth(238)}
+          />
+        </div>
+      );
+    }
+    const inner =
+      r.kind === "panes" ? (
+        tile()
+      ) : r.kind === "tabs" ? (
+        tabs()
+      ) : r.kind === "spaces" ? (
+        spaces()
+      ) : r.kind === "agents" ? (
+        agents()
+      ) : r.kind === "terminal" ? (
+        online && terminal(String(r.node.content?.terminal), undefined, false, "region:" + r.id)
+      ) : r.kind === "agent" ? (
+        online && composedAgent ? (
+          terminal(composedAgent, undefined, false, "region:" + r.id)
+        ) : null
+      ) : r.kind === "chrome" ? (
+        <div className="hd-status hd-status-inline">{statusBarContent}</div>
+      ) : r.kind === "placeholder" ? (
+        <div className="hd-placeholder">
+          <small>{r.node.content?.mod || r.id} · 保留布局</small>
+        </div>
+      ) : (
+        r.children.map(region)
+      );
+    const side = r.kind === "spaces" || r.kind === "agents";
+    const flexStyle =
+      r.kind === "spaces"
+        ? spacesFolded
+          ? "0 0 auto"
+          : "0 1 auto"
+        : r.kind === "agents"
+          ? "1 1 0"
+          : r.node.size?.px !== undefined
+            ? `0 0 ${r.node.size.px}px`
+            : `${r.node.size?.weight ?? 1} 1 0`;
+    return (
+      <div
+        key={r.id}
+        data-region={r.id}
+        className={`hd-region hd-kind-${r.kind}${side ? " hd-rail" : ""}`}
+        style={{
+          flex: flexStyle,
+          ...(r.kind === "row" ? { flexDirection: "row" } : {}),
+        }}
+      >
+        {inner}
+      </div>
+    );
+  }
+
+  const picker =
+    modal === "picker"
+      ? [...w.docs].flatMap(([machine, doc]: any) =>
+          doc.spaces.flatMap((space: any) =>
+            space.tabs.map((tab: any, index: number) => ({
+              id: qualify(tab.id, machine),
+              label: tab.name || String(index + 1),
+              hint: `${machine || t("local")} / ${spaceName(space, machine)}`,
+              run: () => {
+                w.select(machine);
+                w.view({ type: "tab.select", id: tab.id });
+                M("");
+              },
+            })),
+          ),
+        )
+      : [];
+
+  const composition = React.useMemo(() => renderChrome(chrome), [chrome]);
+  const inlineStatus = React.useMemo(() => hasRegion(composition, "status"), [composition]);
+
+  const destructiveCommands = new Set(["pane.close", "space.close", "tab.close"]);
+  const options = (pairs: [string, string, Args?][]) => {
+    const filtered = pairs.filter(
+      ([, c]) =>
+        modal !== "menu" ||
+        ((!c.startsWith("pane.") || detail.pane) && (!c.startsWith("terminal.") || detail.address)),
+    );
+    const list = filtered.map(([label, c, args], index) => {
+      const danger = destructiveCommands.has(c);
+      const prevDanger = index > 0 && destructiveCommands.has(filtered[index - 1]![1]);
+      return (
+        <React.Fragment key={label}>
+          {danger && !prevDanger && index > 0 && <hr className="hd-menu-sep" />}
+          <button
+            className={`hd-list-item${danger ? " hd-danger-item" : ""}`}
+            autoFocus={index === 0}
+            onClick={() => {
+              M("");
+              if (modal === "menu" && (c === "terminal.copy" || c === "terminal.paste")) {
+                if (!viewerCommands.current.get(detail.viewer)?.(c))
+                  Msg("该终端没有可执行的剪贴板操作");
+                return;
+              }
+              fire(c, args);
+            }}
+          >
+            {label}
+          </button>
+        </React.Fragment>
+      );
+    });
+    return (
+      <div
+        className="hd-menu"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          const buttons = [...e.currentTarget.querySelectorAll("button")];
+          if (!buttons.length) return;
+          const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          const next =
+            buttons[(at + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length];
+          next?.focus();
+        }}
+      >
+        {list}
+      </div>
+    );
+  };
+
+  const modalSize =
+    modal === "menu" || modal === "space-menu" || modal === "tab-menu"
+      ? "sm"
+      : modal === "app.settings" ||
+          modal === "machines" ||
+          modal === "app.help" ||
+          modal === "app.whats_new"
+        ? "lg"
+        : "md";
+
+  return (
+    <section
+      className="hd-work"
+      ref={root}
+      aria-label={t("name")}
+      onKeyDown={(e) => {
+        if (
+          e.defaultPrevented ||
+          e.nativeEvent.isComposing ||
+          modal ||
+          question ||
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLSelectElement
+        )
+          return;
+        if (e.key === "Escape" && peek) {
+          e.preventDefault();
+          dismiss();
+          return;
+        }
+        if (shortcut(e.nativeEvent) === "handled") {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
+      <WorkbenchStyles />
+      <header className="hd-top">
+        <div
+          className="hd-brand"
+          data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
+        >
+          {online && (
+            <button
+              className="hd-icon-button hd-sidebar-toggle"
+              aria-label={sidebarMode === "hidden" ? "展开侧栏" : "隐藏侧栏"}
+              title={sidebarMode === "hidden" ? "展开侧栏" : "隐藏侧栏（全宽终端）"}
+              aria-pressed={sidebarMode !== "hidden"}
+              onClick={toggleSidebarVisibility}
+            >
+              <IconPanelLeft size={16} />
+            </button>
+          )}
+          <strong className="hd-brand-title">{t("name")}</strong>
+          <span
+            className={"hd-state-pill hd-state-" + w.phase}
+            title={t(w.phase)}
+            aria-label={t(w.phase)}
+          >
+            <span className="hd-state-label">{t(w.phase)}</span>
+          </span>
+          {online && sidebarMode !== "open" && s && (
+            <button
+              className="hd-top-space-pill"
+              title="切换空间或标签页"
+              onClick={() => popup("picker")}
+            >
+              <IconFolder size={14} />
+              <span>{spaceName(s)}</span>
+              <IconChevronDown size={12} />
+            </button>
+          )}
+          {online &&
+            sidebarMode === "hidden" &&
+            (termIndex.blocked > 0 || termIndex.working > 0) && (
+              <button
+                className={`hd-top-agent-pill${termIndex.blocked ? " hd-urgent" : ""}`}
+                onClick={() => {
+                  if (termIndex.urgentAddress)
+                    fire("agent.focus", { terminal: termIndex.urgentAddress });
+                  else setSidebarMode("open");
+                }}
+              >
+                {termIndex.blocked > 0 ? (
+                  <span>需要你 · {termIndex.blocked}</span>
+                ) : (
+                  <>
+                    <IconSpinner size={11} />
+                    <span>工作中 · {termIndex.working}</span>
+                  </>
+                )}
+              </button>
+            )}
+        </div>
+        <div className="hd-actions">
+          {online && (
+            <button
+              className="hd-icon-button"
+              aria-label="跳转空间或标签页"
+              title="跳转空间或标签页"
+              onClick={() => popup("picker")}
+            >
+              <IconSearch size={15} />
+            </button>
+          )}
+          <button
+            className="hd-icon-button"
+            aria-label={t("commands")}
+            title={t("commands")}
+            onClick={() => popup("app.palette")}
+          >
+            <IconCommand size={15} />
+          </button>
+          <button
+            className="hd-icon-button"
+            aria-label={t("machines")}
+            title={t("machines")}
+            disabled={!online}
+            onClick={() => popup("machines")}
+          >
+            <IconServer size={15} />
+          </button>
+          <button
+            className="hd-icon-button"
+            aria-label={t("settings")}
+            title={t("settings")}
+            onClick={() => popup("app.settings")}
+          >
+            <IconGear size={15} />
+            {hasUnseenNotes && (
+              <span className="hd-dot" title="有新版本说明" aria-label="有新版本说明" />
+            )}
+          </button>
+        </div>
+      </header>
+      {w.error && (
+        <div className="hd-error" role="alert">
+          <IconAlert size={15} className="hd-error-icon" />
+          <span>
+            {w.phase === "off" ? "连接未完成：" : ""}
+            {w.error}
+          </span>
+          {w.phase === "off" && (
+            <button className="hd-error-retry" onClick={start}>
+              重试连接
+            </button>
+          )}
+          <button
+            className="hd-icon-btn"
+            aria-label="关闭错误"
+            onClick={() => {
+              w.error = "";
+              w.changed();
+            }}
+          >
+            <IconClose size={13} />
+          </button>
+        </div>
+      )}
+      {msg && (
+        <div className="hd-message" role="status">
+          <span>{msg}</span>
+          <span className="hd-spacer" />
+          <button className="hd-icon-btn" aria-label="关闭提示" onClick={() => Msg("")}>
+            <IconClose size={13} />
+          </button>
+        </div>
+      )}
+      {w.phase === "off" ? (
+        <div className="hd-welcome-stage">
+          <div className="hd-empty hd-welcome">
+            <div className="hd-emblem hd-emblem-hero">
+              <IconWorkbench size={26} />
+            </div>
+            <h2>{t("connectTitle")}</h2>
+            <p>{t("connectHint")}</p>
+            <div className="hd-empty-actions">
+              <button className="hd-primary hd-btn-lg" onClick={start}>
+                {t("connect")}
+              </button>
+              <button className="hd-outline hd-btn-lg" onClick={() => popup("app.welcome")}>
+                快速入门
+              </button>
+            </div>
+            <div className="hd-welcome-facts">
+              <div>
+                <strong>附着既有 core</strong>
+                <span>通过官方 hc 接回已有终端，不另启服务</span>
+              </div>
+              <div>
+                <strong>离开不中断任务</strong>
+                <span>切换面板或断开仅分离视图，保留运行中进程</span>
+              </div>
+              <div>
+                <strong>多端布局同步</strong>
+                <span>Space、Tab 与分屏和原版客户端实时互通</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <main className="hd-composition" style={{ zoom: prefs.zoom }}>
+            {composition && region(composition)}
+          </main>
+          {!inlineStatus && <footer className="hd-status">{statusBarContent}</footer>}
+        </>
+      )}
+      {peek && online && (
+        <>
+          <div
+            className="hd-peek-scrim"
+            onClick={() => w.view({ type: "terminal.peek", terminal: null })}
+          />
+          <div className="hd-peek" role="region" aria-label="终端预览">
+            <PeekBar
+              terminal={peek}
+              onAction={action}
+              onClose={() => w.view({ type: "terminal.peek", terminal: null })}
+              canKeep={w.doc(where(peek.address)[0]).spaces.length > 0}
+            />
+            {terminal(peek.address, undefined, true)}
+          </div>
+        </>
+      )}
+      {toasts.length > 0 && (
+        <div className="hd-toasts" aria-label="Notifications">
+          {toasts.map((toast) => (
+            <div className="hd-toast" role="status" key={toast.id}>
+              <span className="hd-tab-dot" data-status={toast.kind} aria-hidden="true" />
+              <button
+                className="hd-toast-main"
+                onClick={() => {
+                  fire("agent.focus", { terminal: toast.address });
+                  setToasts((prev) => dismissToast(prev, toast.id));
+                }}
+              >
+                <strong>{toast.address}</strong>
+                <span>{stateZh[toast.kind] ?? toast.kind}</span>
+              </button>
+              <button
+                className="hd-toast-close"
+                aria-label="关闭通知"
+                onClick={() => setToasts((prev) => dismissToast(prev, toast.id))}
+              >
+                <IconClose size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {modal && (
+        <Modal
+          size={modalSize}
+          title={
+            {
+              "app.settings": t("settings"),
+              "app.palette": t("commands"),
+              launch: t("newTerminal"),
+              machines: t("machines"),
+              picker: "空间 / 标签页",
+              menu: "窗格 · " + (detail.address || detail.pane),
+              "app.welcome": "快速入门",
+              "app.whats_new": "更新说明",
+              "app.help": "快捷键",
+              "app.feedback": "反馈",
+              updates: "Herdr core 更新",
+              "space-menu": "空间 · " + detail.id,
+              "tab-menu": "标签页 · " + detail.id,
+            }[modal] ?? modal
+          }
+          close={() => M("")}
+        >
+          {modal === "launch" ? (
+            <Launcher w={w} kind={detail.kind} close={() => M("")} />
+          ) : modal === "machines" ? (
+            <Machines w={w} ask={ask} />
+          ) : modal === "app.settings" ? (
+            <>
+              <Settings prefs={prefs} set={setPrefs} section={detail.section} />
+              <footer className="hd-settings-footer">
+                <button className="hd-ghost" onClick={() => popup("app.whats_new")}>
+                  更新说明
+                  {hasUnseenNotes && <span className="hd-foot-dot" />}
+                </button>
+                <button className="hd-ghost" onClick={() => popup("updates")}>
+                  检查更新
+                </button>
+                <button className="hd-ghost" onClick={() => popup("app.help")}>
+                  快捷键
+                </button>
+              </footer>
+            </>
+          ) : modal === "updates" ? (
+            <Updates w={w} auto={detail.auto} />
+          ) : modal === "app.palette" ? (
+            <Palette
+              keys={prefs.keys}
+              run={async (c, a) => {
+                await run(c, a);
+                M("");
+              }}
+            />
+          ) : modal === "picker" ? (
+            <Picker items={picker} />
+          ) : modal === "menu" ? (
+            options([
+              ["查找", "terminal.search", { terminal: detail.address }],
+              ["复制选区", "terminal.copy"],
+              ["粘贴", "terminal.paste"],
+              ["全选", "terminal.select_all", { terminal: detail.address }],
+              ["清除选区", "terminal.clear_selection", { terminal: detail.address }],
+              ["向右分屏", "pane.split", { pane: detail.pane, direction: "right" }],
+              ["向下分屏", "pane.split", { pane: detail.pane, direction: "down" }],
+              ["放大 / 还原", "pane.zoom", { pane: detail.pane }],
+              ["重命名", "pane.rename", { pane: detail.pane }],
+              ["收起到侧栏（保持运行）", "terminal.park", { terminal: detail.address }],
+              ["关闭并结束终端", "pane.close", { pane: detail.pane }],
+            ])
+          ) : modal === "space-menu" || modal === "tab-menu" ? (
+            options([
+              [
+                t("rename"),
+                modal === "space-menu" ? "space.rename" : "tab.rename",
+                { id: detail.id },
+              ],
+              ...(modal === "tab-menu"
+                ? [
+                    ["新建标签页", "tab.new", { space: s?.id }] as [string, string, Args],
+                    ["收起（保持运行）", "tab.settle", { id: detail.id }] as [string, string, Args],
+                  ]
+                : []),
+              [
+                "关闭并结束终端",
+                modal === "space-menu" ? "space.close" : "tab.close",
+                { id: detail.id },
+              ],
+            ])
+          ) : modal === "app.help" ? (
+            <KeyHelp keys={prefs.keys} />
+          ) : modal === "app.feedback" ? (
+            <Feedback
+              message={detail.message}
+              from={detail.from}
+              layout={chrome.name}
+              core={w.hello?.version}
+            />
+          ) : modal === "app.whats_new" ? (
+            <Notes versions={notes} />
+          ) : (
+            <Welcome
+              connected={online}
+              connect={start}
+              launch={() => popup("launch", { kind: "space" })}
+              machines={() => popup("machines")}
+            />
+          )}
+        </Modal>
+      )}
+      {question && (
+        <Prompt
+          key={question.text}
+          text={question.text}
+          initial={question.value}
+          answer={question.answer}
+        />
+      )}
+    </section>
+  );
+}

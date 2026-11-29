@@ -1,0 +1,653 @@
+import { Api } from "../api.ts";
+import {
+  LayoutStore,
+  createScreen,
+  reconcileScreen,
+  updateScreen,
+  terminalPane,
+  newTab,
+  freshId,
+  panes,
+  paneById,
+  paneForTerminal,
+  tabById,
+  closePreview,
+  adoptLabeled,
+  pruneExited,
+  keepTerminal,
+  parkTerminal,
+  afterLayout,
+  qualify,
+} from "../layout/index.ts";
+import type { LayoutDocument, LayoutOp, ScreenState, ScreenAction } from "../layout/index.ts";
+import type { SurfaceTerminal } from "../surface/contracts.ts";
+export const where = (address: string): [string, string] => {
+  const i = address.indexOf("/");
+  return i < 0 ? ["", address] : [address.slice(0, i), address.slice(i + 1)];
+};
+const empty: LayoutDocument = { spaces: [] };
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export function folderBasename(path?: string | null) {
+  if (!path) return "";
+  const clean = path.replace(/[/\\]+$/, "");
+  if (!clean) return "/";
+  return clean.split(/[/\\]/).at(-1) || clean;
+}
+function load<T>(key: string, fallback: T) {
+  try {
+    return JSON.parse(sessionStorage.getItem("herdr.view." + key) ?? "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function save(key: string, value: unknown) {
+  try {
+    sessionStorage.setItem("herdr.view." + key, JSON.stringify(value));
+  } catch {}
+}
+export class Workspace {
+  api: Api;
+  machine = load("machine", "");
+  machines: any[] = [];
+  hello: any = null;
+  raw: any[] = [];
+  terms: SurfaceTerminal[] = [];
+  watching = false;
+  phase: "off" | "connecting" | "online" | "lost" = "off";
+  error = "";
+  message = "";
+  programLookup = new Map<string, string>();
+  cwdByAddress = new Map<string, string>();
+  stores = new Map<string, LayoutStore>();
+  docs = new Map<string, LayoutDocument>();
+  failures = new Map<string, string>();
+  screens = new Map<string, ScreenState>();
+  live?: AbortController;
+  revision = 0;
+  listeners = new Set<() => void>();
+  busy = new Set<string>();
+  constructor(api: Api) {
+    this.api = api;
+  }
+  subscribe = (f: () => void) => {
+    this.listeners.add(f);
+    return () => {
+      this.listeners.delete(f);
+    };
+  };
+  snapshot = () => this.revision;
+  changed() {
+    this.revision++;
+    for (const f of this.listeners) f();
+  }
+  report(e: unknown) {
+    this.error = reason(e);
+    this.changed();
+  }
+  store(m = this.machine) {
+    let s = this.stores.get(m);
+    if (!s) {
+      s = new LayoutStore({
+        get: () => this.api.call("docGet", { machine: m }),
+        set: (version, value) =>
+          this.api.call("docSet", { machine: m, version, value: value as any }),
+      });
+      this.stores.set(m, s);
+    }
+    return s;
+  }
+  doc(m = this.machine) {
+    return this.docs.get(m) ?? empty;
+  }
+  screen(m = this.machine) {
+    let s = this.screens.get(m);
+    if (!s) {
+      s = reconcileScreen(load("screen." + m, createScreen()), this.doc(m));
+      this.screens.set(m, s);
+    }
+    return s;
+  }
+  setScreen(m: string, s: ScreenState) {
+    this.screens.set(m, s);
+    save("screen." + m, s);
+  }
+  select(m: string) {
+    this.machine = m;
+    save("machine", m);
+    this.changed();
+  }
+  view(action: ScreenAction, m = this.machine) {
+    this.setScreen(m, updateScreen(this.screen(m), this.doc(m), action));
+    this.changed();
+  }
+  accept(m: string, d: LayoutDocument, notify = true) {
+    const before = this.docs.get(m);
+    this.docs.set(m, d);
+    this.failures.delete(m);
+    this.setScreen(
+      m,
+      reconcileScreen(before ? this.screen(m) : load("screen." + m, createScreen()), d, before),
+    );
+    if (notify) {
+      this.derive();
+      this.changed();
+    }
+  }
+  get selection() {
+    return this.selected(this.machine);
+  }
+  selected(m: string) {
+    const d = this.doc(m),
+      v = this.screen(m),
+      s = d.spaces.find((s) => s.id === v.active),
+      t = s?.tabs.find((t) => t.id === v.spaces[s.id]),
+      p = t && panes(t.root).find((p) => p.id === v.tabs[t.id]?.focused);
+    return { s, t, p, v, d };
+  }
+  /** Display names from the merged programs table (key and `match` aliases). */
+  setPrograms(programs: Record<string, { name?: string; match?: string[] }>) {
+    const lookup = new Map<string, string>();
+    for (const [key, entry] of Object.entries(programs ?? {})) {
+      if (!entry || typeof entry !== "object") continue;
+      const name = typeof entry.name === "string" && entry.name ? entry.name : key;
+      lookup.set(key, name);
+      for (const alias of entry.match ?? [])
+        if (typeof alias === "string" && alias && !lookup.has(alias)) lookup.set(alias, name);
+    }
+    this.programLookup = lookup;
+    this.derive();
+    this.changed();
+  }
+  /** Unified display name for a space: explicit name, else first live terminal cwd basename, else saved folder basename. */
+  spaceDisplayName(
+    s: { id: string; name?: string; folder?: string; tabs: { root: any }[] },
+    m = this.machine,
+  ) {
+    if (s.name) return s.name;
+    for (const t of s.tabs) {
+      for (const p of panes(t.root)) {
+        if (!p.content?.terminal) continue;
+        const liveCwd = this.cwd(qualify(p.content.terminal, m));
+        if (liveCwd) return folderBasename(liveCwd);
+      }
+    }
+    return folderBasename(s.folder) || "~";
+  }
+  derive() {
+    const cwds = new Map<string, string>();
+    for (const r of this.raw) {
+      const c = r?.foreground?.cwd || r?.reported?.cwd || r?.cwd;
+      if (typeof c === "string" && c) cwds.set(r.address, c);
+    }
+    this.cwdByAddress = cwds;
+    const owners = new Map<
+      string,
+      { pane: string; space: string; tab: string; spaceName: string }
+    >();
+    for (const [m, doc] of this.docs)
+      for (const s of doc.spaces) {
+        const displayName = this.spaceDisplayName(s, m);
+        for (const t of s.tabs)
+          for (const p of panes(t.root))
+            if (p.content?.terminal)
+              owners.set(qualify(p.content.terminal, m), {
+                pane: p.id,
+                space: qualify(s.id, m),
+                tab: qualify(t.id, m),
+                spaceName: displayName,
+              });
+      }
+    this.terms = this.raw.map((r) => ({
+      ...r,
+      status: typeof r.status === "string" ? r.status : r.status?.state,
+      title: r.title ?? r.reported?.title,
+      program:
+        r.program ??
+        (() => {
+          const key = r.status?.app ?? r.foreground?.process ?? r.report?.app;
+          const base = typeof key === "string" ? key.split(/[\\/]/).pop() : undefined;
+          return {
+            kind: key,
+            name:
+              (base && this.programLookup.get(base)) ||
+              (key && this.programLookup.get(String(key))) ||
+              key,
+          };
+        })(),
+      ...owners.get(r.address),
+    }));
+  }
+  generation = 0;
+  disconnect() {
+    this.generation++;
+    this.pendingExits.clear();
+    this.failures.clear();
+    this.live?.abort();
+    this.live = undefined;
+    this.phase = "off";
+    this.watching = false;
+    this.changed();
+  }
+  private onlineMachines() {
+    return [
+      "",
+      ...this.machines.filter((m) => ["online", "connected"].includes(m.state)).map((m) => m.name),
+    ];
+  }
+  /** Re-read shared layouts after a document event without re-running the
+   * machine CLI list; `hc machine ls` is spawned only when that list can move. */
+  async refreshDocs(signal = this.live?.signal) {
+    const online = this.onlineMachines();
+    for (const m of this.docs.keys()) if (!online.includes(m)) this.docs.delete(m);
+    await Promise.all(
+      online.map(async (m) => {
+        try {
+          const s = await this.store(m).refresh();
+          signal?.throwIfAborted();
+          this.accept(m, s.document, false);
+        } catch (e) {
+          if (signal?.aborted) return;
+          this.failures.set(m, reason(e));
+        }
+      }),
+    );
+    this.derive();
+    this.changed();
+  }
+  async refreshMachines(signal = this.live?.signal) {
+    const value = await this.api.call("machines", {});
+    signal?.throwIfAborted();
+    this.machines = value.machines;
+    await this.refreshDocs(signal);
+  }
+  async connect() {
+    this.disconnect();
+    const life = new AbortController();
+    this.live = life;
+    const sig = life.signal;
+    let delay = 500,
+      everOnline = false,
+      failures = 0;
+    while (!sig.aborted) {
+      this.generation++;
+      this.phase = "connecting";
+      this.changed();
+      try {
+        const hello = await this.api.call("hello", {});
+        sig.throwIfAborted();
+        this.hello = hello;
+        const stream = await this.api.stream("watch", {}, sig);
+        try {
+          for await (const frame of stream) {
+            sig.throwIfAborted();
+            this.raw = frame.terminals;
+            this.phase = "online";
+            this.watching = true;
+            everOnline = true;
+            failures = 0;
+            delay = 500;
+            if (frame.launchErrors?.length)
+              this.error = frame.launchErrors
+                .map((e: any) => `${e.terminal}: ${e.message}`)
+                .join("\n");
+            if (frame.docs)
+              await (frame.machines || !this.machines.length
+                ? this.refreshMachines(sig)
+                : this.refreshDocs(sig));
+            sig.throwIfAborted();
+            this.derive();
+            await this.reconcile(frame.exited ?? [], sig, frame.docs);
+            this.changed();
+          }
+          if (!sig.aborted) throw Error("Event connection closed");
+        } finally {
+          stream.dispose();
+        }
+      } catch (e) {
+        if (sig.aborted) break;
+        failures++;
+        this.watching = false;
+        // An initial failure is a result, not an invitation to keep probing a
+        // host the user has not reached. Reconnecting continues only after a
+        // connection that actually delivered a baseline, and is bounded.
+        if (!everOnline) {
+          this.phase = "off";
+          // $mount/transport faults are local and say nothing about the core.
+          const detail = reason(e);
+          this.error = /Herdr Remote|endpoints\b/.test(detail)
+            ? "工作台的后端接口尚未就绪，请刷新页面后再试。"
+            : detail;
+          this.changed();
+          break;
+        }
+        this.phase = "lost";
+        this.report(e);
+        if (failures > 6) {
+          this.phase = "lost";
+          break;
+        }
+        await new Promise<void>((r) => {
+          const done = () => {
+            clearTimeout(t);
+            sig.removeEventListener("abort", done);
+            r();
+          };
+          const t = setTimeout(done, delay);
+          sig.addEventListener("abort", done, { once: true });
+        });
+        delay = Math.min(10000, delay * 2);
+      }
+    }
+    if (sig.aborted) return;
+  }
+  private pendingExits = new Set<string>();
+  private placement(m: string, signal = this.live?.signal) {
+    const generation = this.generation;
+    const addr = (a: string) => qualify(a, m);
+    return {
+      current: () =>
+        !!signal &&
+        generation === this.generation &&
+        !signal.aborted &&
+        this.phase === "online" &&
+        this.docs.has(m) &&
+        !this.failures.has(m),
+      get: (a: string) => this.api.call("getTerminal", { terminal: addr(a) }),
+      keep: (a: string, kept: boolean) => this.api.call("keep", { terminal: addr(a), kept }),
+      label: (a: string, labels: Record<string, string>) =>
+        this.api.call("label", { terminal: addr(a), labels }),
+    };
+  }
+  async reconcile(exited: string[], signal: AbortSignal, baseline = false) {
+    const live = new Set(this.raw.map((r) => r.address));
+    for (const address of exited) this.pendingExits.add(address);
+    if (baseline)
+      for (const [machine, doc] of this.docs)
+        for (const s of doc.spaces)
+          for (const tab of s.tabs)
+            for (const p of panes(tab.root)) {
+              if (p.content?.terminal) {
+                const address = qualify(p.content.terminal, machine);
+                if (!live.has(address)) this.pendingExits.add(address);
+              }
+            }
+    for (const addr of [...this.pendingExits]) {
+      signal.throwIfAborted();
+      const [m, local] = where(addr);
+      if (this.busy.has(m) || this.failures.has(m)) continue;
+      const p = paneForTerminal(this.doc(m), local);
+      if (!p || live.has(addr)) {
+        this.pendingExits.delete(addr);
+        continue;
+      }
+      const io = this.placement(m, signal);
+      let evidence;
+      try {
+        const r = await io.get(local);
+        evidence = { source: "record" as const, reason: r.reason };
+      } catch (e) {
+        const kind = (e as any)?.details?.kind;
+        if (kind !== "not_found") continue;
+        evidence = { source: "lookup-error" as const, kind };
+      }
+      signal.throwIfAborted();
+      try {
+        const result = await pruneExited(this.store(m), p.id, local, evidence, io.current);
+        if (result) this.accept(m, result.document);
+        this.pendingExits.delete(addr);
+      } catch (e) {
+        this.report(e);
+      }
+    }
+    for (const r of this.raw) {
+      const [m, local] = where(r.address);
+      if (
+        !r.labels?.["herdr.space"] ||
+        this.busy.has(m) ||
+        !this.docs.has(m) ||
+        this.failures.has(m) ||
+        paneForTerminal(this.doc(m), local)
+      )
+        continue;
+      signal.throwIfAborted();
+      try {
+        const result = await adoptLabeled(this.store(m), local, r, this.placement(m, signal));
+        if (result) this.accept(m, result.document);
+      } catch (e) {
+        this.report(e);
+      }
+    }
+  }
+  ready(m: string) {
+    if (this.phase !== "online" || !this.docs.has(m) || this.failures.has(m))
+      throw Error(this.failures.get(m) || "Machine layout is unavailable: " + (m || "local"));
+  }
+  async commit(op: LayoutOp, m = this.machine) {
+    this.ready(m);
+    const s = this.store(m);
+    const guard = this.placement(m).current;
+    try {
+      const old = this.doc(m),
+        screen = this.screen(m),
+        current = this.placement(m).current;
+      const r = await s.commit(op, current);
+      if (!guard())
+        throw Error("Layout acknowledgement arrived after disconnect; inspect the new baseline");
+      this.accept(m, r.document, false);
+      this.setScreen(m, afterLayout(screen, old, r.document, op, false));
+      this.derive();
+      this.changed();
+      return r;
+    } catch (e) {
+      if (!guard()) throw e;
+      if (s.current) this.accept(m, s.current.document);
+      else {
+        this.failures.set(m, reason(e));
+        this.changed();
+      }
+      throw e;
+    }
+  }
+  cwd(a?: string) {
+    if (!a) return "";
+    const cached = this.cwdByAddress.get(a);
+    if (cached !== undefined) return cached;
+    const r = this.raw.find((t) => t.address === a);
+    return r?.foreground?.cwd || r?.reported?.cwd || r?.cwd || "";
+  }
+  async lock<T>(m: string, fn: () => Promise<T>) {
+    if (this.busy.has(m)) throw Error("A machine operation is still running");
+    this.busy.add(m);
+    this.changed();
+    try {
+      return await fn();
+    } finally {
+      this.busy.delete(m);
+      this.changed();
+      if (
+        this.live &&
+        !this.live.signal.aborted &&
+        this.phase === "online" &&
+        this.pendingExits.size
+      )
+        void this.reconcile([], this.live.signal).catch((e) => this.report(e));
+    }
+  }
+  async launch(
+    kind: "space" | "tab" | "right" | "down",
+    args: Record<string, any>,
+    m = this.machine,
+  ) {
+    this.ready(m);
+    return this.lock(m, async () => {
+      let { s, t, p } = this.selected(m);
+      if (args.space) {
+        s = this.doc(m).spaces.find((s) => s.id === args.space);
+        if (!s) throw Error("Unknown space");
+        t = s.tabs.find((t) => t.id === this.screen(m).spaces[s!.id]);
+        p = t && panes(t.root).find((p) => p.id === this.screen(m).tabs[t!.id]?.focused);
+      }
+      if (args.pane) {
+        const owner = paneById(this.doc(m), args.pane);
+        s = owner.space;
+        t = owner.tab;
+        p = owner.node;
+      }
+      if (!s && kind === "tab") kind = "space";
+      const split = kind === "right" || kind === "down";
+      if (split && !p) throw Error("No focused pane");
+      const space = kind === "space" ? freshId("s") : s!.id,
+        tab = split ? t!.id : freshId("t"),
+        id = freshId("p"),
+        cwd =
+          args.folder ||
+          (kind === "space" && m !== this.machine
+            ? undefined
+            : this.cwd(p?.content?.terminal ? qualify(p.content.terminal, m) : undefined) ||
+              s?.folder);
+      let terminal: string | undefined, block;
+      if (args.mod) throw Error("Creating executable Mod panes is outside this workbench");
+      const current = this.placement(m).current;
+      const request = {
+        machine: m,
+        space,
+        tab,
+        ...(args.argv?.length ? { argv: args.argv } : {}),
+        ...(args.task?.trim() ? { task: args.task.trim() } : {}),
+        ...(cwd ? { cwd } : {}),
+      };
+      terminal = await this.api.call("run", {
+        ...request,
+        follow: !args.folder && !!cwd,
+      });
+      if (!terminal) throw Error("No address returned by core");
+      if (!current())
+        throw Error(
+          `Core returned ${terminal} after the connection changed. Inspect its status; no layout write was made.`,
+        );
+      const [reportedMachine, local] = where(terminal);
+      if (reportedMachine && reportedMachine !== m)
+        throw Error(`Unexpected launch address ${terminal} for ${m || "local"}`);
+      block = terminalPane(id, local);
+      try {
+        if (kind === "space")
+          await this.commit(
+            {
+              type: "space.new",
+              id: space,
+              name: args.name,
+              folder: cwd ?? "",
+              tab: newTab(tab, block, args.tab),
+            },
+            m,
+          );
+        else if (kind === "tab")
+          await this.commit(
+            {
+              type: "tab.new",
+              space,
+              tab: newTab(tab, block, args.name),
+              after: args.focus === false ? null : t?.id,
+            },
+            m,
+          );
+        else await this.commit({ type: "pane.split", pane: p!.id, direction: kind, block }, m);
+      } catch (e) {
+        throw Error(`Terminal ${terminal} is running; layout write failed: ${reason(e)}`);
+      }
+      if (args.focus !== false) {
+        this.select(m);
+        this.view({ type: "pane.focus", pane: id }, m);
+      }
+      return { space, tab, pane: id, terminal: qualify(local, m) };
+    });
+  }
+  async close(
+    type: "space.close" | "tab.close" | "pane.close",
+    id: string,
+    confirmed: boolean,
+    ask: (msg: string) => Promise<boolean>,
+    m = this.machine,
+  ) {
+    this.ready(m);
+    const guard = this.placement(m).current,
+      expected = closePreview(this.doc(m), { type, id });
+    if (expected.disabled) throw Error("This pane cannot be closed");
+    if (
+      expected.requiresConfirmation &&
+      !confirmed &&
+      !(await ask(
+        `关闭 ${expected.kind}「${expected.name}」？将结束 ${expected.terminals.map((a) => qualify(a, m)).join("、") || "其中的工作区"}。`,
+      ))
+    )
+      return { cancelled: true };
+    return this.lock(m, async () => {
+      if (!guard()) throw Error("The connection changed while closing; select the target again.");
+      const r = await this.commit({ type, id, expected, confirmed: true }, m);
+      const failed: string[] = [];
+      for (const a of r.terminals)
+        try {
+          if (!guard()) throw Error("Connection changed before termination");
+          await this.api.call("kill", {
+            terminal: qualify(a, m),
+            mode: "close",
+            placed: this.terms.filter((t) => t.pane).map((t) => t.address),
+          });
+        } catch (e) {
+          failed.push(`${qualify(a, m)}: ${reason(e)}`);
+        }
+      if (failed.length)
+        throw Error(`Layout closed; core did not confirm termination: ${failed.join("; ")}`);
+      return { closed: id, terminals: r.terminals };
+    });
+  }
+  async place(address: string, place: "tab" | "right" | "down" | "park") {
+    const [m, a] = where(address);
+    this.ready(m);
+    return this.lock(m, async () => {
+      const d = this.doc(m),
+        existing = paneForTerminal(d, a);
+      const io = this.placement(m);
+      if (place === "park") {
+        const r = await parkTerminal(this.store(m), a, io);
+        this.accept(m, r.document);
+        return;
+      }
+      if (existing) {
+        this.select(m);
+        this.view({ type: "pane.focus", pane: existing.id }, m);
+        return;
+      }
+      let { s, t, p } = this.selected(m);
+      if (m !== this.machine) {
+        s = d.spaces[0];
+        t = s?.tabs.find((t) => t.id === this.screen(m).spaces[s!.id]);
+        p = t && panes(t.root).find((p) => p.id === this.screen(m).tabs[t!.id]?.focused);
+        let parent = this.raw.find((r) => r.address === address)?.parent;
+        const seen = new Set<string>();
+        while (parent && !seen.has(parent)) {
+          seen.add(parent);
+          const node = where(parent)[0] === m && paneForTerminal(d, where(parent)[1]);
+          if (node) {
+            const owner = paneById(d, node.id);
+            s = owner.space;
+            t = owner.tab;
+            p = node;
+            break;
+          }
+          parent = this.raw.find((r) => r.address === parent)?.parent;
+        }
+      }
+      if (!s) throw Error("No space on the terminal’s machine");
+      const screen = updateScreen(
+        this.screen(m),
+        d,
+        p ? { type: "pane.focus", pane: p.id } : { type: "space.select", id: s.id },
+      );
+      const kept = await keepTerminal(this.store(m), screen, a, place, io);
+      this.accept(m, kept.document);
+      this.setScreen(m, kept.screen);
+      this.select(m);
+    });
+  }
+}

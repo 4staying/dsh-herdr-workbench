@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build & generated artifacts
+# Note: if you want DeepSeek Harness to install `bundle/` directly from Git
+# without running `npm run build`, comment out the two `bundle/` lines below.
+bundle/dist/
+bundle/licenses/
+src/generated/
+*.tsbuildinfo
+*.tgz
+
+# Upstream reference clone (shallow clone of herdr-app with its own .git)
+_reference/
+
+# Caches, logs & test outputs
+.cache/
+.eslintcache
+coverage/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~

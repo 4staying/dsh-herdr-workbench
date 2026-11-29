@@ -1,0 +1,238 @@
+// Original Herdr 0.1.18 layout data, revision 4c14b47b. No Mod code.
+import type { LayoutNode } from "./document.ts";
+export const shipped: Record<string, LayoutNode> = {
+  main: {
+    id: "root",
+    type: "row",
+    titlebar: "none",
+    traffic_lights: [12, 16],
+    background: "canvas",
+    terminal_padding: [14, 12],
+    divider: { width: 1, color: "border" },
+    children: [
+      {
+        id: "sidebar",
+        type: "column",
+        size: { px: 268 },
+        min: 44,
+        max: 480,
+        background: "chrome",
+        resizable: false,
+        children: [
+          {
+            id: "brand",
+            type: "block",
+            size: { px: 46 },
+            window_drag: true,
+            content: { mod: "workspace-chrome" },
+          },
+          {
+            id: "sidebar-lists",
+            type: "column",
+            children: [
+              {
+                id: "spaces",
+                type: "block",
+                size: { weight: 1 },
+                min: 90,
+                content: { mod: "spaces" },
+              },
+              {
+                id: "agents",
+                type: "block",
+                size: { weight: 1 },
+                min: 90,
+                content: { mod: "agents" },
+              },
+            ],
+          },
+          {
+            id: "sidebar-footer",
+            type: "block",
+            size: { px: 69 },
+            content: { mod: "workspace-chrome", props: { footer: true } },
+          },
+        ],
+      },
+      {
+        id: "work",
+        type: "column",
+        resizable: false,
+        children: [
+          {
+            id: "tabs",
+            type: "block",
+            size: { px: 42 },
+            window_drag: true,
+            content: { mod: "tabs" },
+          },
+          {
+            id: "work-body",
+            type: "row",
+            padding: 8,
+            gap: 8,
+            children: [
+              {
+                id: "main",
+                type: "block",
+                content: {
+                  tab: "active",
+                  pane: {
+                    gap: 8,
+                    radius: 10,
+                    background: "background",
+                    lone: true,
+                    border: { width: 1, color: "border" },
+                    focus: { width: 1, color: "accent" },
+                    header: {
+                      content: { mod: "pane" },
+                      height: 30,
+                      position: "top",
+                      reveal: "always",
+                    },
+                  },
+                },
+              },
+              {
+                id: "panel",
+                type: "column",
+                hidden: true,
+                size: { px: 368 },
+                min: 280,
+                max: 900,
+                children: [
+                  {
+                    id: "panel-body",
+                    type: "stack",
+                    active: "files",
+                    children: [
+                      { id: "files", type: "block", content: { mod: "files" } },
+                      { id: "changes", type: "block", content: { mod: "changes" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          { id: "status", type: "block", size: { px: 28 }, content: { mod: "workspace-status" } },
+        ],
+      },
+    ],
+  },
+  terminals: {
+    id: "root",
+    type: "column",
+    titlebar: "none",
+    traffic_lights: [16, 18],
+    theme: "graphite",
+    font_size: 15,
+    colors: {
+      background: "#131619",
+      surface: "#17191c",
+      raised: "#202225",
+      hover: "#ffffff0d",
+      border: "#25282c",
+      accent: "#3b82f6",
+      foreground: "#e8e9eb",
+      terminal_foreground: "#e6e7e9",
+      muted: "#a9adb3",
+      dim: "#8b8f95",
+      selection: "#264f78",
+    },
+    background: "#131619",
+    padding: [6, 6],
+    gap: 8,
+    children: [
+      {
+        id: "tabs",
+        type: "block",
+        size: { px: 38 },
+        window_drag: true,
+        content: { mod: "terminals-bar" },
+      },
+      {
+        id: "main",
+        type: "block",
+        content: {
+          tab: "active",
+          pane: {
+            header: { content: { mod: "terminals-pane" }, height: 38 },
+            background: "#17191c",
+            border: { width: 1, color: "#24272b" },
+            focus: { width: 1, color: "#33363b" },
+            radius: 12,
+            gap: 8,
+            lone: true,
+          },
+        },
+      },
+    ],
+  },
+  win98: {
+    id: "root",
+    type: "column",
+    children: [
+      {
+        id: "screen",
+        type: "row",
+        children: [
+          {
+            id: "desktop",
+            type: "block",
+            content: { mod: "win98", props: { role: "desktop" } },
+            size: { px: 120 },
+            window_drag: true,
+          },
+          {
+            id: "main",
+            type: "block",
+            content: {
+              tab: "active",
+              pane: {
+                header: {
+                  content: { mod: "win98", props: { role: "window" } },
+                  reveal: "always",
+                  height: 25.714,
+                  position: "top",
+                },
+                background: "#000000",
+                border: { width: 4.286, color: "#c0c0c0" },
+                focus: { width: 4.286, color: "#c0c0c0" },
+                radius: 0,
+                gap: 8,
+                lone: true,
+              },
+            },
+            padding: [10, 10],
+          },
+        ],
+        resizable: false,
+        floating: [
+          {
+            id: "clippy",
+            content: { mod: "win98", props: { role: "clippy" } },
+            edge: "left",
+            align: "end",
+          },
+        ],
+      },
+      {
+        id: "taskbar",
+        type: "block",
+        content: { mod: "win98", props: { role: "taskbar" } },
+        size: { px: 40 },
+        window_drag: true,
+      },
+    ],
+    background: "#008080",
+    theme: "win98",
+    font: "PxPlus IBM VGA 8x16",
+    font_size: 22.857,
+    ui_font: "Pixelated MS Sans Serif",
+    terminal_padding: [4, 2],
+    terminal_opacity: 0,
+    titlebar: "none",
+    traffic_lights: [14, 14],
+    preview: "layouts/win98.svg",
+  },
+};

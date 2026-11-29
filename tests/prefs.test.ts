@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanPrefs, defaults } from "../src/model/prefs.ts";
+
+test("untrusted stored preferences keep defaults for wrong types and out-of-range values", () => {
+  const base = defaults();
+  for (const raw of [
+    null,
+    42,
+    "x",
+    [],
+    { zoom: "2" },
+    { zoom: NaN },
+    { zoom: 0 },
+    { zoom: 99 },
+    { fontSize: -4 },
+    { lineHeight: 0.1 },
+    { fontWeight: 50 },
+    { alerts: "yes" },
+    { keys: "nope" },
+    { keys: { global: 5 } },
+  ]) {
+    const p = cleanPrefs(raw);
+    assert.ok(p.zoom >= 0.5 && p.zoom <= 3, `zoom ${p.zoom}`);
+    assert.ok(p.fontSize! >= 7 && p.fontSize! <= 60);
+    assert.ok(p.lineHeight! >= 1 && p.lineHeight! <= 2);
+    assert.equal(typeof p.alerts, "boolean");
+    assert.deepEqual(Object.keys(p.keys).sort(), Object.keys(base.keys).sort());
+  }
+});
+
+test("valid stored values are preserved and the key map is validated", () => {
+  const keys = {
+    ...defaults().keys,
+    global: { ...defaults().keys.global, "ctrl-shift-y": "tab.new" },
+  };
+  const p = cleanPrefs({
+    zoom: 1.4,
+    fontSize: 18,
+    lineHeight: 1.2,
+    fontWeight: 600,
+    fontWeightBold: 800,
+    scrollSpeed: 2,
+    cellWidth: 1.1,
+    alerts: true,
+    sounds: false,
+    copyOnSelect: false,
+    clipboardWrite: false,
+    paneScrollbars: false,
+    fontFamily: "JetBrains Mono",
+    keys,
+  });
+  assert.equal(p.zoom, 1.4);
+  assert.equal(p.fontSize, 18);
+  assert.equal(p.fontWeight, 600);
+  assert.equal(p.alerts, true);
+  assert.equal(p.sounds, false);
+  assert.equal(p.keys.global["ctrl-shift-y"], "tab.new");
+  assert.equal(p.fontFamily, "JetBrains Mono");
+  const local = cleanPrefs({
+    keys: {
+      ...keys,
+      global: {
+        ...keys.global,
+        "ctrl-shift-y": { command: "layout.resize", args: { id: "sidebar", px: 320 } },
+      },
+    },
+  });
+  assert.deepEqual(local.keys.global["ctrl-shift-y"], {
+    command: "layout.resize",
+    args: { id: "sidebar", px: 320 },
+  });
+});

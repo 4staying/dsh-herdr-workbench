@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Herdr workbench",
+    "description": "Open the workbench from the sidebar to connect to an existing herdr-core, arrange terminals, follow agents and manage machines. Leaving a view does not stop its terminals.",
+    "detail": "README.md"
+  }
+}

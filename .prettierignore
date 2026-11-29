@@ -1,0 +1,7 @@
+_reference/
+bundle/dist/
+bundle/licenses/
+src/generated/
+node_modules/
+package-lock.json
+.cache/
