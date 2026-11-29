@@ -189,7 +189,22 @@ export function Palette({
         E(`Missing ${name}`);
         return;
       }
-      args[name] = value;
+      if (name === "index" || name === "px" || name === "by" || name === "lines") {
+        const num = Number(value);
+        if (!Number.isInteger(num)) {
+          E(`${name} must be an integer`);
+          return;
+        }
+        args[name] = num;
+      } else if (name === "pinned" || name === "confirmed" || name === "focus") {
+        if (value !== "true" && value !== "false") {
+          E(`${name} must be true or false`);
+          return;
+        }
+        args[name] = value === "true";
+      } else {
+        args[name] = value;
+      }
     }
     void execute(current, args);
   };

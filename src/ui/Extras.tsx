@@ -4,6 +4,7 @@ import { helpRows } from "../model/help.ts";
 import type { NoteVersion } from "../model/notes.ts";
 import type { Keymap } from "../model/keymap.ts";
 import { commandLabel, sectionLabel } from "../model/labels.ts";
+import { DSH_RESERVED_STROKES } from "../model/palette.ts";
 import { IconSearch, IconCopy } from "./Icons.tsx";
 
 export type PickItem = { id: string; label: string; hint?: string; run(): void };
@@ -249,10 +250,43 @@ export function Welcome({
   );
 }
 
+const HELP_HIDDEN_COMMANDS = new Set([
+  "app.quit",
+  "app.hide",
+  "app.hide_others",
+  "app.show_all",
+  "app.theme",
+  "app.update",
+  "app.feedback",
+  "window.close",
+  "window.minimize",
+  "window.maximize",
+  "mod.clone",
+  "layout.switch",
+  "layout.clone",
+  "layout.set",
+  "layout.toggle",
+  "layout.show",
+  "layout.hide",
+  "layout.resize",
+  "layout.select",
+  "layout.reset",
+]);
+
 export function KeyHelp({ keys }: { keys: Keymap }) {
   const t = useT();
   const [q, Q] = React.useState("");
-  const sections = helpRows(keys, q);
+  const sections = helpRows(keys, q)
+    .map((section) => ({
+      ...section,
+      rows: section.rows.filter(
+        (row) =>
+          !HELP_HIDDEN_COMMANDS.has(row.command) &&
+          !(row.command === "mod.open" && row.payload !== "picker") &&
+          !DSH_RESERVED_STROKES.has(row.stroke.toLowerCase()),
+      ),
+    }))
+    .filter((section) => section.rows.length > 0);
   return (
     <div className="hd-stack">
       <div className="hd-search-box hd-search-lg">

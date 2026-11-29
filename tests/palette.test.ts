@@ -20,7 +20,12 @@ test("palette titles and groups follow the command id, with App/Other fallbacks"
 
 test("empty query lists recent first, then groups in order, never excluded or duplicated", () => {
   const r = paletteEntries(["tab.new", "nope", "tab.new", "pane.zoom"], "", {
-    global: { "ctrl-shift-t": "tab.new", "ctrl-shift-p": "app.palette" },
+    global: {
+      "ctrl-shift-t": "tab.new",
+      "cmd-t": "tab.new",
+      "cmd-,": "app.settings",
+      "cmd-shift-p": "app.palette",
+    },
   });
   assert.deepEqual(
     r.recent.map((e) => e.command),
@@ -29,12 +34,42 @@ test("empty query lists recent first, then groups in order, never excluded or du
   assert.equal(r.recent[0]!.hint, "ctrl-shift-t");
   assert.deepEqual(
     r.groups.map((g) => g.name),
-    ["App", "Space", "Tab", "Pane", "Terminal", "Agent", "Layout"],
+    ["App", "Space", "Tab", "Pane", "Terminal", "Agent"],
   );
   const all = flat(r);
   assert.equal(new Set(all).size, all.length);
-  assert.ok(!all.includes("app.theme") && !all.includes("mod.clone") && !all.includes("mod.open"));
-  assert.ok(all.includes("app.palette") && all.includes("pane.split"));
+  for (const excluded of [
+    "app.theme",
+    "mod.clone",
+    "mod.open",
+    "app.quit",
+    "app.hide",
+    "app.hide_others",
+    "app.show_all",
+    "window.close",
+    "window.minimize",
+    "window.maximize",
+    "app.update",
+    "app.feedback",
+    "overlay.close",
+    "app.palette",
+    "layout.switch",
+    "layout.toggle",
+    "space.select",
+    "tab.select",
+    "tab.move",
+    "pane.focus",
+    "pane.swap",
+    "terminal.scroll",
+  ]) {
+    assert.ok(!all.includes(excluded), `expected ${excluded} to be excluded`);
+  }
+  assert.ok(all.includes("app.settings") && all.includes("pane.split"));
+  assert.equal(
+    r.groups.find((g) => g.name === "App")!.entries.find((e) => e.command === "app.settings")!.hint,
+    undefined,
+    "DSH-reserved shortcut hints are omitted",
+  );
   assert.ok(r.groups.find((g) => g.name === "Tab")!.entries.every((e) => e.command !== "tab.new"));
 });
 

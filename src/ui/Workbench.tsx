@@ -486,9 +486,16 @@ export function Workbench({
     }
     const { command, args } = expanded;
     if (
-      ["window.minimize", "window.close", "app.quit", "app.hide", "app.hide_others"].includes(
-        command,
-      )
+      command.startsWith("window.") ||
+      command.startsWith("layout.") ||
+      [
+        "app.quit",
+        "app.hide",
+        "app.hide_others",
+        "app.show_all",
+        "app.update",
+        "app.feedback",
+      ].includes(command)
     )
       return "terminal";
     if (dispatch && (command.startsWith("terminal.") || command === "send")) {

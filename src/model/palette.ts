@@ -1,7 +1,69 @@
 import { catalog } from "./keymap.ts";
 
-/** Commands the palette never offers (Mods/skins are outside this workbench). */
-const EXCLUDED = new Set(["app.theme", "mod.clone", "mod.open"]);
+/**
+ * Commands excluded from the DSH workbench Command Palette:
+ * - Native OS / window controls owned by DSH (throw in act())
+ * - Standalone Herdr Desktop features (themes, Mods, self-updater, dead feedback)
+ * - Self-referential modal commands (overlay.close, app.palette)
+ * - Raw Herdr chrome layout-JSON commands incompatible with DSH chrome
+ * - Keybinding/CLI-only commands that require mutually exclusive args not promptable from palette
+ */
+export const EXCLUDED = new Set([
+  "app.theme",
+  "mod.clone",
+  "mod.open",
+  "app.quit",
+  "app.hide",
+  "app.hide_others",
+  "app.show_all",
+  "window.close",
+  "window.minimize",
+  "window.maximize",
+  "app.update",
+  "app.feedback",
+  "overlay.close",
+  "app.palette",
+  "layout.switch",
+  "layout.clone",
+  "layout.set",
+  "layout.toggle",
+  "layout.show",
+  "layout.hide",
+  "layout.resize",
+  "layout.select",
+  "layout.reset",
+  "space.select",
+  "tab.select",
+  "tab.move",
+  "pane.focus",
+  "pane.swap",
+  "terminal.scroll",
+]);
+
+/** Default host shortcuts reserved by DeepSeek Harness Desktop. */
+export const DSH_RESERVED_STROKES = new Set([
+  "cmd-q",
+  "cmd-h",
+  "cmd-alt-h",
+  "cmd-m",
+  "cmd-t",
+  "cmd-w",
+  "cmd-n",
+  "cmd-p",
+  "cmd-,",
+  "cmd-/",
+  "cmd-b",
+  "cmd-r",
+  "ctrl-t",
+  "ctrl-w",
+  "ctrl-n",
+  "ctrl-p",
+  "ctrl-,",
+  "ctrl-/",
+  "ctrl-b",
+  "ctrl-r",
+]);
+
 const GROUP_ORDER = ["App", "Space", "Tab", "Pane", "Terminal", "Agent", "Layout"] as const;
 export type PaletteGroup = (typeof GROUP_ORDER)[number] | "Other";
 export interface PaletteEntry {
@@ -45,6 +107,7 @@ type Bindings = Record<string, Record<string, string | { command: string }>>;
 function keyHint(command: string, keys?: Bindings): string | undefined {
   for (const section of ["terminal", "global"]) {
     for (const [stroke, binding] of Object.entries(keys?.[section] ?? {})) {
+      if (DSH_RESERVED_STROKES.has(stroke.toLowerCase())) continue;
       const name = typeof binding === "string" ? binding.split(":", 1)[0] : binding?.command;
       if (name === command) return stroke;
     }
