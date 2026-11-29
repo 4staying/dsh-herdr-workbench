@@ -27,15 +27,6 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build plugin bundle
-        run: npm run build
-
-      - name: Run offline tests & syntax check
-        run: |
-          npm test
-          node --check bundle/dist/client.js
-          node --check bundle/dist/index.js
-
       - name: Sync bundle version from release tag (if semver)
         if: github.event_name == 'release'
         env:
@@ -46,6 +37,15 @@ jobs:
             cd bundle
             npm version "$VERSION" --no-git-tag-version --allow-same-version
           fi
+
+      - name: Build plugin bundle
+        run: npm run build
+
+      - name: Run offline tests & syntax check
+        run: |
+          npm test
+          node --check bundle/dist/client.js
+          node --check bundle/dist/index.js
 
       - name: Pack DSH plugin tarball and bundle zip
         run: |

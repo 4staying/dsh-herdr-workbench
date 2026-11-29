@@ -1380,6 +1380,10 @@ export function Workbench({
             autoFocus={index === 0}
             onClick={() => {
               M("");
+              if (modal === "menu" && c === "terminal.search") {
+                if (!viewerCommands.current.get(detail.viewer)?.(c)) fire(c);
+                return;
+              }
               if (modal === "menu" && (c === "terminal.copy" || c === "terminal.paste")) {
                 if (!viewerCommands.current.get(detail.viewer)?.(c)) Msg(t("noClipboardAction"));
                 return;
@@ -1837,7 +1841,15 @@ export function Workbench({
               <Machines w={w} ask={ask} />
             ) : modal === "app.settings" ? (
               <>
-                <Settings prefs={prefs} set={setPrefs} section={detail.section} />
+                <Settings
+                  prefs={prefs}
+                  set={setPrefs}
+                  section={detail.section}
+                  w={w}
+                  coreInfo={coreInfo}
+                  coreLoading={coreLoading}
+                  onRefreshCore={() => void loadCoreCandidates(true)}
+                />
                 <footer className="hd-settings-footer">
                   <button className="hd-ghost" onClick={() => popup("app.whats_new")}>
                     {t("releaseNotes")}
@@ -1865,7 +1877,7 @@ export function Workbench({
               <Picker items={picker} />
             ) : modal === "menu" ? (
               options([
-                [t("termFind"), "terminal.search", { terminal: detail.address }],
+                [t("termFind"), "terminal.search"],
                 [t("termCopySelection"), "terminal.copy"],
                 [t("termPaste"), "terminal.paste"],
                 [t("termSelectAll"), "terminal.select_all", { terminal: detail.address }],

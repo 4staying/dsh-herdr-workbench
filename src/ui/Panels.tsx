@@ -1,5 +1,7 @@
 import * as React from "react";
+import bundleMeta from "../../bundle/package.json" with { type: "json" };
 import programs from "../assets/herdr/programs.json" with { type: "json" };
+import type { CoreCandidatesPayload } from "../host/index.ts";
 import { machineStateLabel, useT, type MessageKey } from "../i18n.ts";
 import { parseKeys, type Keymap } from "../model/keymap.ts";
 import { commandLabel } from "../model/labels.ts";
@@ -593,18 +595,32 @@ export function Settings({
   prefs,
   set,
   section,
+  w,
+  coreInfo,
+  coreLoading,
+  onRefreshCore,
 }: {
   prefs: Prefs;
   set: (p: Prefs) => void;
   section?: string;
+  w?: Workspace;
+  coreInfo?: CoreCandidatesPayload | null;
+  coreLoading?: boolean;
+  onRefreshCore?: () => void;
 }) {
   const t = useT();
   const initial =
-    section === "alerts" || section === "keyboard" || section === "privacy" ? section : "look";
-  const [tab, T] = React.useState<"look" | "alerts" | "keyboard" | "privacy">(initial),
+    section === "alerts" || section === "keyboard" || section === "privacy" || section === "about"
+      ? section
+      : "look";
+  const [tab, T] = React.useState<"look" | "alerts" | "keyboard" | "privacy" | "about">(initial),
     [keys, K] = React.useState(JSON.stringify(prefs.keys, null, 2)),
     [err, E] = React.useState("");
   const change = (v: Partial<Prefs>) => set({ ...prefs, ...v });
+
+  React.useEffect(() => {
+    if (tab === "about" && !coreInfo && !coreLoading && onRefreshCore) onRefreshCore();
+  }, [tab, coreInfo, coreLoading, onRefreshCore]);
 
   const themeSwatches: Record<
     WorkbenchTheme,
@@ -787,16 +803,158 @@ export function Settings({
     </div>
   );
 
+  const selectedCore =
+    coreInfo?.candidates.find((c) => c.selected) ?? coreInfo?.candidates[0] ?? null;
+  const repoUrl = typeof bundleMeta.repository === "string" ? bundleMeta.repository : "";
+  const about = (
+    <div className="hd-settings-pane">
+      <div className="hd-info-card">
+        <strong>{t("aboutWorkbenchTitle")}</strong>
+        <dl className="hd-kv-list">
+          <div className="hd-kv-row">
+            <dt>{t("aboutPackage")}</dt>
+            <dd>
+              <code>{bundleMeta.name}</code>
+            </dd>
+          </div>
+          <div className="hd-kv-row">
+            <dt>{t("aboutVersion")}</dt>
+            <dd>
+              <code>{bundleMeta.version}</code>
+            </dd>
+          </div>
+          {bundleMeta.engines?.dsh && (
+            <div className="hd-kv-row">
+              <dt>{t("aboutTargetDsh")}</dt>
+              <dd>
+                <code>{bundleMeta.engines.dsh}</code>
+              </dd>
+            </div>
+          )}
+          {repoUrl && (
+            <div className="hd-kv-row">
+              <dt>{t("aboutRepository")}</dt>
+              <dd>
+                <a className="hd-ext-link" href={repoUrl} target="_blank" rel="noreferrer">
+                  {repoUrl}
+                </a>
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
+
+      <div className="hd-info-card">
+        <div className="hd-section-bar">
+          <strong>{t("aboutHcTitle")}</strong>
+          {onRefreshCore && (
+            <button type="button" disabled={coreLoading} onClick={onRefreshCore}>
+              <IconRefresh size={12} />
+              <span>{t("aboutHcRefresh")}</span>
+            </button>
+          )}
+        </div>
+        <dl className="hd-kv-list">
+          <div className="hd-kv-row">
+            <dt>{t("aboutHcStatus")}</dt>
+            <dd>{w?.phase === "online" ? t("aboutHcConnected") : t("aboutHcDisconnected")}</dd>
+          </div>
+          {w?.hello && (
+            <div className="hd-kv-row">
+              <dt>{t("aboutCoreVersion")}</dt>
+              <dd>
+                <code>
+                  {w.hello.version ?? "—"}
+                  {w.hello.generation !== undefined ? ` (gen ${w.hello.generation})` : ""}
+                </code>
+              </dd>
+            </div>
+          )}
+          {selectedCore ? (
+            <>
+              <div className="hd-kv-row">
+                <dt>{t("aboutHcVersion")}</dt>
+                <dd>
+                  <code>{selectedCore.version}</code>
+                </dd>
+              </div>
+              <div className="hd-kv-row">
+                <dt>{t("aboutHcPath")}</dt>
+                <dd>
+                  <code>{selectedCore.displayPath}</code>
+                </dd>
+              </div>
+              {selectedCore.resolvedDisplayPath &&
+                selectedCore.resolvedDisplayPath !== selectedCore.displayPath && (
+                  <div className="hd-kv-row">
+                    <dt>{t("aboutHcResolvedPath")}</dt>
+                    <dd>
+                      <code>{selectedCore.resolvedDisplayPath}</code>
+                    </dd>
+                  </div>
+                )}
+              <div className="hd-kv-row">
+                <dt>{t("aboutHcSource")}</dt>
+                <dd>
+                  <code>
+                    {selectedCore.source} / {selectedCore.origin}
+                  </code>
+                </dd>
+              </div>
+            </>
+          ) : (
+            <div className="hd-kv-row">
+              <dt>{t("aboutHcPath")}</dt>
+              <dd>{coreLoading ? t("coreCandidatesScanning") : t("aboutHcMissing")}</dd>
+            </div>
+          )}
+          {coreInfo?.configuredPath && (
+            <div className="hd-kv-row">
+              <dt>{t("aboutConfiguredPath")}</dt>
+              <dd>
+                <code>{coreInfo.configuredPath}</code>
+              </dd>
+            </div>
+          )}
+          {coreInfo?.hostname && (
+            <div className="hd-kv-row">
+              <dt>{t("aboutHostname")}</dt>
+              <dd>
+                <code>{coreInfo.hostname}</code>
+              </dd>
+            </div>
+          )}
+          {coreInfo?.session && (
+            <div className="hd-kv-row">
+              <dt>{t("aboutSession")}</dt>
+              <dd>
+                <code>{coreInfo.session}</code>
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
+    </div>
+  );
+
   return (
     <div className="hd-settings">
       <nav className="hd-underline-tabs" role="tablist" aria-label={t("settingsSections")}>
-        {(["look", "alerts", "keyboard", "privacy"] as const).map((name) => (
+        {(["look", "alerts", "keyboard", "privacy", "about"] as const).map((name) => (
           <button key={name} role="tab" aria-selected={tab === name} onClick={() => T(name)}>
             {t(`settings.${name}`)}
           </button>
         ))}
       </nav>
-      {tab === "look" ? look : tab === "alerts" ? alerts : tab === "keyboard" ? keyboard : privacy}
+      {tab === "look"
+        ? look
+        : tab === "alerts"
+          ? alerts
+          : tab === "keyboard"
+            ? keyboard
+            : tab === "privacy"
+              ? privacy
+              : about}
       {err && (
         <p className="hd-status-note" role="status">
           {err}
