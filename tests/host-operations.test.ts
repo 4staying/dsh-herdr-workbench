@@ -583,15 +583,34 @@ test("listBinaries deduplicates symlinks, infers origins, reports broken configu
   assert.equal(shortenHome("/fixture/home/.local/bin/hc", "/fixture/home"), "~/.local/bin/hc");
   assert.equal(shortenHome("/opt/homebrew/bin/hc", "/fixture/home"), "/opt/homebrew/bin/hc");
 
+  let scanCount = 0;
+  let releaseScan!: () => void;
+  const gate = new Promise<void>((r) => {
+    releaseScan = r;
+  });
   const { host } = fixture((r, p) => p.reply(r.id, {}), {
-    discoverCandidates: async () => listed,
+    discoverCandidates: async () => {
+      scanCount++;
+      if (scanCount === 1) await gate;
+      return listed;
+    },
   });
   t.after(() => host.dispose());
-  const first = await host.coreCandidates();
+  const p1 = host.coreCandidates();
+  const p2 = host.coreCandidates();
+  releaseScan();
+  const [first, second] = await Promise.all([p1, p2]);
+  assert.equal(scanCount, 1);
   assert.equal(first.candidates.length, 3);
+  assert.equal(second.candidates.length, 3);
   assert.equal(first.selectedPath, "/fixture/home/.local/bin/herdr-core");
   assert.equal(first.candidates[0].selected, true);
   assert.equal(first.candidates[1].selected, false);
+  // Cached call reuses the discovered result without re-scanning; explicit refresh rescans.
+  await host.coreCandidates(false);
+  assert.equal(scanCount, 1);
+  await host.coreCandidates(true);
+  assert.equal(scanCount, 2);
   const switched = await host.selectCore("/opt/homebrew/bin/hc");
   assert.equal(switched.selectedPath, "/opt/homebrew/bin/hc");
   assert.equal(switched.candidates[1].selected, true);
@@ -600,4 +619,45 @@ test("listBinaries deduplicates symlinks, infers origins, reports broken configu
     host.selectCore("/bin/sh"),
     /not among verified local herdr-core candidates/,
   );
+});
+test("concurrent machines and installedAgents probes deduplicate in-flight subprocesses", async (t) => {
+  let machineCalls = 0,
+    probeCalls = 0;
+  let releaseMachines!: () => void, releaseProbe!: () => void;
+  const mGate = new Promise<void>((r) => (releaseMachines = r));
+  const pGate = new Promise<void>((r) => (releaseProbe = r));
+  const { host } = fixture((r, p) => p.reply(r.id, {}), {
+    cli: async (args) => {
+      if (args[0] === "machine" && args[1] === "ls") {
+        machineCalls++;
+        await mGate;
+        return { code: 0, stdout: JSON.stringify({ machines: [] }), stderr: "" };
+      }
+      if (args[0] === "exec") {
+        probeCalls++;
+        await pGate;
+        const out = Buffer.from("herdr-has:claude\nherdr-check-complete\n").toString("base64");
+        return {
+          code: 0,
+          stdout: JSON.stringify({ code: 0, stdout: out, stderr: "" }),
+          stderr: "",
+        };
+      }
+      return { code: 0, stdout: "{}", stderr: "" };
+    },
+  });
+  t.after(() => host.dispose());
+  const mp1 = host.machines(),
+    mp2 = host.machines();
+  releaseMachines();
+  await Promise.all([mp1, mp2]);
+  assert.equal(machineCalls, 1);
+
+  const ap1 = host.installedAgents("", ["claude"]),
+    ap2 = host.installedAgents("", ["claude"]);
+  releaseProbe();
+  const [r1, r2] = await Promise.all([ap1, ap2]);
+  assert.equal(probeCalls, 1);
+  assert.deepEqual(r1, ["claude"]);
+  assert.deepEqual(r2, ["claude"]);
 });

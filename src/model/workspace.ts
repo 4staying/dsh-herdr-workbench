@@ -218,8 +218,10 @@ export class Workspace {
     }));
   }
   generation = 0;
+  private machinesLoaded = false;
   disconnect() {
     this.generation++;
+    this.machinesLoaded = false;
     this.pendingExits.clear();
     this.failures.clear();
     this.live?.abort();
@@ -258,6 +260,7 @@ export class Workspace {
     const value = await this.api.call("machines", {});
     signal?.throwIfAborted();
     this.machines = value.machines;
+    this.machinesLoaded = true;
     await this.refreshDocs(signal);
   }
   async connect() {
@@ -291,7 +294,7 @@ export class Workspace {
                 .map((e: any) => `${e.terminal}: ${e.message}`)
                 .join("\n");
             if (frame.docs)
-              await (frame.machines || !this.machines.length
+              await (frame.machines || !this.machinesLoaded
                 ? this.refreshMachines(sig)
                 : this.refreshDocs(sig));
             sig.throwIfAborted();

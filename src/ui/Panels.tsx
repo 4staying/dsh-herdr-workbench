@@ -11,7 +11,7 @@ import { versionCompare } from "../model/version.ts";
 import type { Workspace } from "../model/workspace.ts";
 import { AgentLauncher } from "../surface/AgentList.tsx";
 import type { KnownAgent } from "../surface/contracts.ts";
-import { IconCopy, IconPlus, IconRefresh, IconSearch } from "./Icons.tsx";
+import { IconCopy, IconPlus, IconRefresh, IconSearch, IconSpinner } from "./Icons.tsx";
 
 export { defaults, isMac, cleanPrefs, type Prefs } from "../model/prefs.ts";
 export { Modal, Prompt } from "./Modal.tsx";
@@ -335,7 +335,10 @@ export function Machines({
     [out, report] = React.useState(""),
     [busy, B] = React.useState(false),
     [hosts, H] = React.useState<string[]>([]);
+  const mounted = React.useRef(true);
+  const busyRef = React.useRef(false);
   React.useEffect(() => {
+    mounted.current = true;
     let active = true;
     void w.api.call("sshHosts", {} as any).then(
       (rows: { alias: string }[]) => active && H(rows.map((r) => r.alias)),
@@ -343,20 +346,23 @@ export function Machines({
     );
     return () => {
       active = false;
+      mounted.current = false;
     };
   }, [w]);
   const run = async (fn: () => Promise<any>, msg: string | ((r: any) => string)) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     B(true);
     report(t("processing"));
     try {
       const result = await fn();
       await w.refreshMachines();
-      report(typeof msg === "function" ? msg(result) : msg);
+      if (mounted.current) report(typeof msg === "function" ? msg(result) : msg);
     } catch (e) {
-      report(errText(e));
+      if (mounted.current) report(errText(e));
     } finally {
-      B(false);
+      busyRef.current = false;
+      if (mounted.current) B(false);
     }
   };
   const older = (version?: string) => {
@@ -373,9 +379,15 @@ export function Machines({
         className="hd-add-machine"
         onSubmit={(e) => {
           e.preventDefault();
+          const trimmed = target.trim();
+          if (!trimmed) return;
           void run(
-            () => w.api.call("machineAdd", { target: target.trim() }),
-            t("addedMachine", { target }),
+            async () => {
+              const res = await w.api.call("machineAdd", { target: trimmed });
+              if (mounted.current) T("");
+              return res;
+            },
+            t("addedMachine", { target: trimmed }),
           );
         }}
       >
@@ -396,10 +408,11 @@ export function Machines({
               onClick={() =>
                 void w.api.call("sshHosts" as any, {}).then(
                   (rows) => {
+                    if (!mounted.current) return;
                     H(rows.map((r: any) => r.alias));
                     report(t("loadedAliases", { count: rows.length }));
                   },
-                  (e) => report(errText(e)),
+                  (e) => mounted.current && report(errText(e)),
                 )
               }
             >
@@ -424,7 +437,7 @@ export function Machines({
           disabled={busy}
           onClick={() => void run(async () => {}, t("listRefreshed"))}
         >
-          <IconRefresh size={12} />
+          <IconRefresh size={12} className={busy ? "hd-spin" : undefined} />
           <span>{t("refresh")}</span>
         </button>
       </div>
@@ -598,6 +611,8 @@ export function Settings({
   w,
   coreInfo,
   coreLoading,
+  coreError,
+  onLoadCore,
   onRefreshCore,
 }: {
   prefs: Prefs;
@@ -606,6 +621,8 @@ export function Settings({
   w?: Workspace;
   coreInfo?: CoreCandidatesPayload | null;
   coreLoading?: boolean;
+  coreError?: string;
+  onLoadCore?: () => void;
   onRefreshCore?: () => void;
 }) {
   const t = useT();
@@ -617,19 +634,22 @@ export function Settings({
     [keys, K] = React.useState(JSON.stringify(prefs.keys, null, 2)),
     [err, E] = React.useState("");
   const change = (v: Partial<Prefs>) => set({ ...prefs, ...v });
+  const coreLoadedOnce = React.useRef(false);
 
   React.useEffect(() => {
-    if (tab === "about" && !coreInfo && !coreLoading && onRefreshCore) onRefreshCore();
-  }, [tab, coreInfo, coreLoading, onRefreshCore]);
+    if (tab !== "about" || coreInfo || coreLoading || coreLoadedOnce.current) return;
+    coreLoadedOnce.current = true;
+    (onLoadCore ?? onRefreshCore)?.();
+  }, [tab, coreInfo, coreLoading, onLoadCore, onRefreshCore]);
 
   const themeSwatches: Record<
     WorkbenchTheme,
     { bg: string; rail: string; fg: string; accent: string }
   > = {
-    "soft-dark": { bg: "#181b21", rail: "#13161b", fg: "#e2e8f0", accent: "#7aa2f7" },
-    "warm-dark": { bg: "#1f1d1a", rail: "#191714", fg: "#ece4d4", accent: "#d8a657" },
-    "paper-light": { bg: "#eceae3", rail: "#e4e1d8", fg: "#1f2328", accent: "#3664c2" },
-    "follow-dsh": { bg: "#ececef", rail: "#e6e7eb", fg: "#1f2328", accent: "#4176e6" },
+    "soft-dark": { bg: "#181b21", rail: "#14171d", fg: "#e2e8f0", accent: "#7aa2f7" },
+    "warm-dark": { bg: "#1f1d1a", rail: "#1a1815", fg: "#ece4d4", accent: "#d8a657" },
+    "paper-light": { bg: "#eceae3", rail: "#e9e6dd", fg: "#1f2328", accent: "#3664c2" },
+    "follow-dsh": { bg: "#e9ecf1", rail: "#f4f5f8", fg: "#1f2328", accent: "#4176e6" },
   };
 
   const look = (
@@ -849,8 +869,8 @@ export function Settings({
           <strong>{t("aboutHcTitle")}</strong>
           {onRefreshCore && (
             <button type="button" disabled={coreLoading} onClick={onRefreshCore}>
-              <IconRefresh size={12} />
-              <span>{t("aboutHcRefresh")}</span>
+              <IconRefresh size={12} className={coreLoading ? "hd-spin" : undefined} />
+              <span>{coreLoading ? t("aboutHcRefreshing") : t("aboutHcRefresh")}</span>
             </button>
           )}
         </div>
@@ -905,7 +925,16 @@ export function Settings({
           ) : (
             <div className="hd-kv-row">
               <dt>{t("aboutHcPath")}</dt>
-              <dd>{coreLoading ? t("coreCandidatesScanning") : t("aboutHcMissing")}</dd>
+              <dd>
+                {coreLoading ? (
+                  <span className="hd-kv-loading">
+                    <IconSpinner size={12} />
+                    <span>{t("coreCandidatesScanning")}</span>
+                  </span>
+                ) : (
+                  t("aboutHcMissing")
+                )}
+              </dd>
             </div>
           )}
           {coreInfo?.configuredPath && (
@@ -933,6 +962,11 @@ export function Settings({
             </div>
           )}
         </dl>
+        {coreError && !coreLoading && (
+          <p className="hd-inline-error" role="alert">
+            {coreError}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -969,32 +1003,44 @@ export function Updates({ w, auto = false }: { w: Workspace; auto?: boolean }) {
   const [state, S] = React.useState<any>(),
     [err, E] = React.useState(""),
     [busy, B] = React.useState(false),
-    started = React.useRef(false);
+    started = React.useRef(false),
+    busyRef = React.useRef(false),
+    mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const go = async (update = false) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     B(true);
     try {
       if (update) await w.api.call("coreUpdate", {});
-      S(await w.api.call("checkCoreUpdate" as any, {}));
+      const result = await w.api.call("checkCoreUpdate" as any, {});
+      if (!mounted.current) return;
+      S(result);
       E("");
     } catch (e) {
-      E(errText(e));
+      if (mounted.current) E(errText(e));
     } finally {
-      B(false);
+      busyRef.current = false;
+      if (mounted.current) B(false);
     }
   };
   React.useEffect(() => {
     if (!auto || started.current) return;
     started.current = true;
     void go();
-  }, []);
+  }, [auto]);
   return (
     <div className="hd-stack">
       <div className="hd-info-card">
         <div className="hd-section-bar">
           <strong>Herdr core · {state?.version || w.hello?.version || "—"}</strong>
           <button disabled={busy} onClick={() => void go()}>
-            <IconRefresh size={12} />
+            <IconRefresh size={12} className={busy ? "hd-spin" : undefined} />
             <span>{busy ? t("checkingUpdates") : t("checkUpdates")}</span>
           </button>
         </div>

@@ -48,7 +48,6 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconChevronsLeft,
-  IconChevronsRight,
   IconClose,
   IconCommand,
   IconFolder,
@@ -75,7 +74,6 @@ import {
 import { Modal, Prompt } from "./Modal.tsx";
 import { NodeView } from "./PaneTree.tsx";
 import { Launcher, Machines, Palette, Settings, Updates } from "./Panels.tsx";
-import { spaceGlyph } from "./space-badge.ts";
 import css from "./workbench.css";
 
 function stored<T>(k: string, f: T): T {
@@ -190,29 +188,65 @@ export function Workbench({
     [msg, Msg] = React.useState(""),
     [toasts, setToasts] = React.useState<Toast[]>([]),
     [viewed, V] = React.useState<string[]>([]);
-  const [coreInfo, setCoreInfo] = React.useState<CoreCandidatesInfo | null>(null);
+  const [coreInfo, setCoreInfo] = React.useState<CoreCandidatesInfo | null>(() => {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem("herdr.coreInfo") ?? "null");
+      return raw && Array.isArray(raw.candidates) ? (raw as CoreCandidatesInfo) : null;
+    } catch {
+      return null;
+    }
+  });
   const [coreLoading, setCoreLoading] = React.useState(false);
   const [coreSwitching, setCoreSwitching] = React.useState(false);
   const [coreError, setCoreError] = React.useState("");
   const coreSeq = React.useRef(0);
+  const coreMounted = React.useRef(true);
+  const coreInFlight = React.useRef<Promise<void> | null>(null);
+  React.useEffect(() => {
+    coreMounted.current = true;
+    return () => {
+      coreMounted.current = false;
+    };
+  }, []);
+  const saveCoreInfo = (info: CoreCandidatesInfo) => {
+    setCoreInfo(info);
+    try {
+      sessionStorage.setItem("herdr.coreInfo", JSON.stringify(info));
+    } catch {}
+  };
   const loadCoreCandidates = React.useCallback(
     async (refresh = false) => {
+      if (!refresh && coreInFlight.current) return coreInFlight.current;
       const seq = ++coreSeq.current;
       setCoreLoading(true);
       setCoreError("");
-      try {
-        const result = (await api.call("coreCandidates", { refresh })) as CoreCandidatesInfo;
-        if (seq !== coreSeq.current) return;
-        setCoreInfo(result);
-      } catch (e) {
-        if (seq !== coreSeq.current) return;
-        setCoreError(txt(e));
-      } finally {
-        if (seq === coreSeq.current) setCoreLoading(false);
-      }
+      const runTask = (async () => {
+        try {
+          const result = (await api.call("coreCandidates", { refresh })) as CoreCandidatesInfo;
+          if (!coreMounted.current || seq !== coreSeq.current) return;
+          saveCoreInfo(result);
+        } catch (e) {
+          if (!coreMounted.current || seq !== coreSeq.current) return;
+          setCoreError(txt(e));
+        } finally {
+          if (coreMounted.current && seq === coreSeq.current) setCoreLoading(false);
+        }
+      })();
+      let tracked: Promise<void> | undefined;
+      tracked = runTask.finally(() => {
+        if (coreInFlight.current === tracked) coreInFlight.current = null;
+      });
+      coreInFlight.current = tracked;
+      return tracked;
     },
     [api],
   );
+  const loadCoreCached = React.useCallback(() => {
+    void loadCoreCandidates(false);
+  }, [loadCoreCandidates]);
+  const refreshCoreNow = React.useCallback(() => {
+    void loadCoreCandidates(true);
+  }, [loadCoreCandidates]);
   const pickCoreCandidate = React.useCallback(
     async (path: string) => {
       const seq = ++coreSeq.current;
@@ -220,27 +254,25 @@ export function Workbench({
       setCoreError("");
       try {
         const result = (await api.call("selectCore", { path })) as CoreCandidatesInfo;
-        if (seq !== coreSeq.current) return;
-        setCoreInfo(result);
+        if (!coreMounted.current || seq !== coreSeq.current) return;
+        saveCoreInfo(result);
       } catch (e) {
-        if (seq !== coreSeq.current) return;
+        if (!coreMounted.current || seq !== coreSeq.current) return;
         setCoreError(tRef.current("coreSwitchFailed", { error: txt(e) }));
       } finally {
-        if (seq === coreSeq.current) setCoreSwitching(false);
+        if (coreMounted.current && seq === coreSeq.current) setCoreSwitching(false);
       }
     },
     [api],
   );
   React.useEffect(() => {
     if (w.phase !== "off") return;
+    if (sessionStorage.getItem("herdr.connected") === "true" && coreInfo) return;
     void loadCoreCandidates(false);
-    return () => {
-      coreSeq.current++;
-    };
   }, [w.phase, loadCoreCandidates]);
-  const [sidebarMode, setSidebarModeState] = React.useState<"open" | "rail" | "hidden">(() => {
+  const [sidebarMode, setSidebarModeState] = React.useState<"open" | "hidden">(() => {
     const saved = stored<string>("sidebar.mode", "open");
-    return saved === "rail" || saved === "hidden" ? saved : "open";
+    return saved === "hidden" ? "hidden" : "open";
   });
   const [sidebarWidth, setSidebarWidthState] = React.useState<number>(() => {
     const saved = stored<number>("sidebar.width", 238);
@@ -248,12 +280,10 @@ export function Workbench({
       ? Math.max(180, Math.min(380, saved))
       : 238;
   });
-  const lastVisibleMode = React.useRef<"open" | "rail">(sidebarMode === "rail" ? "rail" : "open");
   const sidebarEl = React.useRef<HTMLDivElement>(null);
   const [foldedMachines, setFoldedMachines] = React.useState<Set<string>>(() => new Set());
   const [spacesFolded, setSpacesFolded] = React.useState(false);
-  const setSidebarMode = React.useCallback((mode: "open" | "rail" | "hidden") => {
-    if (mode !== "hidden") lastVisibleMode.current = mode;
+  const setSidebarMode = React.useCallback((mode: "open" | "hidden") => {
     persist("sidebar.mode", mode);
     setSidebarModeState(mode);
   }, []);
@@ -263,7 +293,7 @@ export function Workbench({
     setSidebarWidthState(clamped);
   }, []);
   const toggleSidebarVisibility = React.useCallback(() => {
-    setSidebarMode(sidebarMode === "hidden" ? lastVisibleMode.current : "hidden");
+    setSidebarMode(sidebarMode === "hidden" ? "open" : "hidden");
   }, [sidebarMode, setSidebarMode]);
   const toggleMachineFold = (machine: string) =>
     setFoldedMachines((prev) => {
@@ -605,6 +635,29 @@ export function Workbench({
     fire(command, args);
     return "handled";
   };
+  const shortcutRef = React.useRef(shortcut);
+  shortcutRef.current = shortcut;
+  const stableShortcut = React.useCallback(
+    (ev: KeyboardEvent, dispatch?: TerminalDispatch) => shortcutRef.current(ev, dispatch),
+    [],
+  );
+  const fireRef = React.useRef(fire);
+  fireRef.current = fire;
+  const stablePeek = React.useCallback(
+    (a: string) => fireRef.current("terminal.peek", { terminal: a }),
+    [],
+  );
+  const stablePathLink = React.useCallback(
+    async (a: string, path: string) => {
+      if (a.includes("/")) {
+        Msg(tRef.current("remotePathNotOpened", { address: a, path }));
+        return;
+      }
+      const result = await api.call("revealLocalLink", { terminal: a, path });
+      Msg(tRef.current("revealedInFileManager", { path: result.path }));
+    },
+    [api],
+  );
   const action = async (kind: AgentAction, address: string) => {
     const term = w.terms.find((r) => r.address === address);
     if (!term) throw Error("Terminal closed");
@@ -663,17 +716,10 @@ export function Workbench({
           if (viewerCommands.current.get(viewer) === f) viewerCommands.current.delete(viewer);
         };
       }}
-      onShortcut={shortcut}
+      onShortcut={stableShortcut}
       settings={prefs}
-      onPeek={(a) => fire("terminal.peek", { terminal: a })}
-      onPathLink={async (a, path) => {
-        if (a.includes("/")) {
-          Msg(t("remotePathNotOpened", { address: a, path }));
-          return;
-        }
-        const result = await api.call("revealLocalLink", { terminal: a, path });
-        Msg(t("revealedInFileManager", { path: result.path }));
-      }}
+      onPeek={stablePeek}
+      onPathLink={stablePathLink}
       rightClick={
         rawByAddress.get(address)?.labels?.["herdr.right-click"] === "program" ? "program" : "menu"
       }
@@ -849,9 +895,9 @@ export function Workbench({
           </button>
           <button
             className="hd-mini-icon-btn"
-            title={t("collapseToRail")}
-            aria-label={t("collapseToRail")}
-            onClick={() => setSidebarMode("rail")}
+            title={t("hideSidebarFull")}
+            aria-label={t("hideSidebar")}
+            onClick={() => setSidebarMode("hidden")}
           >
             <IconChevronsLeft size={13} />
           </button>
@@ -990,95 +1036,18 @@ export function Workbench({
     );
   }
 
-  function railSidebar() {
-    const allMachines = ["", ...w.machines.map((r) => r.name).sort()];
-    return (
-      <div className="hd-rail-bar">
-        <button
-          className="hd-rail-btn"
-          title={t("expandSidebar")}
-          aria-label={t("expandSidebar")}
-          onClick={() => setSidebarMode("open")}
-        >
-          <IconChevronsRight size={14} />
-        </button>
-        <div className="hd-rail-spaces">
-          {allMachines.map((machine, mi) => {
-            const machineSpaces = w.doc(machine).spaces;
-            if (!machineSpaces.length) return null;
-            return (
-              <React.Fragment key={machine}>
-                {mi > 0 && <span className="hd-rail-sep" aria-hidden="true" />}
-                {machineSpaces.map((sp) => {
-                  const name = spaceName(sp, machine);
-                  const active = m === machine && s?.id === sp.id;
-                  const status = spaceStatus(machine, sp.id);
-                  return (
-                    <button
-                      key={sp.id}
-                      className="hd-rail-space"
-                      data-active={active ? "true" : undefined}
-                      title={`${machine || t("local")} / ${name} (${sp.tabs.length})`}
-                      aria-label={name}
-                      aria-pressed={active}
-                      onClick={() => {
-                        w.select(machine);
-                        w.view({ type: "space.select", id: sp.id });
-                      }}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        w.select(machine);
-                        popup("space-menu", { id: sp.id });
-                      }}
-                    >
-                      <span className="hd-rail-glyph">{spaceGlyph(name)}</span>
-                      {(status === "blocked" || status === "done") && (
-                        <span className="hd-rail-dot" data-status={status} />
-                      )}
-                    </button>
-                  );
-                })}
-              </React.Fragment>
-            );
-          })}
-          <button
-            className="hd-rail-btn"
-            disabled={!allowed}
-            title={t("newSpace")}
-            aria-label={t("newSpace")}
-            onClick={() => popup("launch", { kind: "space" })}
-          >
-            <IconPlus size={14} />
-          </button>
-        </div>
-        <div className="hd-rail-foot">
-          <button
-            className={`hd-rail-agent-badge${termIndex.blocked ? " hd-urgent" : ""}`}
-            title={
-              termIndex.blocked
-                ? t("railBlockedCount", { count: termIndex.blocked })
-                : termIndex.working
-                  ? t("railWorkingCount", { count: termIndex.working })
-                  : t("railAgentsCount", { count: termIndex.agents })
-            }
-            onClick={() => {
-              if (termIndex.urgentAddress)
-                fire("agent.focus", { terminal: termIndex.urgentAddress });
-              else setSidebarMode("open");
-            }}
-          >
-            {termIndex.working > 0 && !termIndex.blocked ? (
-              <IconSpinner size={12} />
-            ) : (
-              <span>{termIndex.blocked || termIndex.agents}</span>
-            )}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const tabStatus = (id: string): string | null => termIndex.tabBest.get(qualify(id, m)) ?? null;
+  const tabStatus = (id: string, machine = m): string | null =>
+    termIndex.tabBest.get(qualify(id, machine)) ?? null;
+  const tabDisplayTitle = (x: any, index: number, machine = m): string => {
+    if (x.name) return x.name;
+    const firstPane = panes(x.root).find((n) => n.content?.terminal);
+    if (firstPane?.content?.terminal) {
+      const rec = termIndex.byAddress.get(qualify(firstPane.content.terminal, machine));
+      const title = firstPane.title || (rec ? terminalTitle(rec) : "");
+      if (title) return title;
+    }
+    return String(index + 1);
+  };
   const spaceStatus = (machine: string, id: string): string | null =>
     termIndex.spaceBest.get(qualify(id, machine)) ?? null;
 
@@ -1116,16 +1085,7 @@ export function Workbench({
                   onClick={() => w.view({ type: "tab.select", id: x.id })}
                   onDoubleClick={() => fire("tab.rename", { id: x.id })}
                 >
-                  <span className="hd-tab-label">
-                    {x.name ||
-                      (() => {
-                        const firstPane = panes(x.root).find((n) => n.content?.terminal);
-                        if (!firstPane?.content?.terminal) return "";
-                        const rec = termIndex.byAddress.get(qualify(firstPane.content.terminal, m));
-                        return firstPane.title || (rec ? terminalTitle(rec) : "");
-                      })() ||
-                      s.tabs.indexOf(x) + 1}
-                  </span>
+                  <span className="hd-tab-label">{tabDisplayTitle(x, s.tabs.indexOf(x))}</span>
                   {status === "working" ? (
                     <span className="hd-agent-badge-working" title={t("status.working")}>
                       <IconSpinner size={11} />
@@ -1225,19 +1185,6 @@ export function Workbench({
   function region(r: ChromeRegion): React.ReactNode {
     if (r.id === "sidebar") {
       if (sidebarMode === "hidden") return null;
-      if (sidebarMode === "rail") {
-        return (
-          <div
-            key={r.id}
-            data-region="sidebar"
-            data-sidebar-mode="rail"
-            className="hd-region hd-kind-column hd-rail"
-            style={{ flex: "0 0 48px" }}
-          >
-            {railSidebar()}
-          </div>
-        );
-      }
       const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
         const el = sidebarEl.current;
@@ -1250,17 +1197,20 @@ export function Workbench({
         const onMove = (ev: PointerEvent) => {
           latest = startWidth + (ev.clientX - startX);
           if (latest < 120) {
-            el.style.flexBasis = "48px";
+            el.dataset.snapRail = "true";
+            el.style.flexBasis = "180px";
           } else {
+            delete el.dataset.snapRail;
             el.style.flexBasis = `${Math.max(180, Math.min(380, latest))}px`;
           }
         };
         const onUp = () => {
           delete el.dataset.resizing;
+          delete el.dataset.snapRail;
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
           window.removeEventListener("pointercancel", onUp);
-          if (latest < 120) setSidebarMode("rail");
+          if (latest < 120) setSidebarMode("hidden");
           else setSidebarWidth(latest);
         };
         window.addEventListener("pointermove", onMove);
@@ -1345,16 +1295,29 @@ export function Workbench({
     modal === "picker"
       ? [...w.docs].flatMap(([machine, doc]: any) =>
           doc.spaces.flatMap((space: any) =>
-            space.tabs.map((tab: any, index: number) => ({
-              id: qualify(tab.id, machine),
-              label: tab.name || String(index + 1),
-              hint: `${machine || t("local")} / ${spaceName(space, machine)}`,
-              run: () => {
-                w.select(machine);
-                w.view({ type: "tab.select", id: tab.id });
-                M("");
-              },
-            })),
+            space.tabs.map((item: any, index: number) => {
+              const addrs = panes(item.root)
+                .map((n) => n.content?.terminal)
+                .filter(Boolean) as string[];
+              const extra = [
+                addrs.length > 1 ? t("pickerPanesCount", { count: addrs.length }) : addrs[0],
+                space.tabs.length > 1 ? `#${index + 1}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return {
+                id: qualify(item.id, machine),
+                label: tabDisplayTitle(item, index, machine),
+                hint: `${machine || t("local")} / ${spaceName(space, machine)}${extra ? ` · ${extra}` : ""}`,
+                status: tabStatus(item.id, machine),
+                active: machine === m && space.id === s?.id && item.id === tab?.id,
+                run: () => {
+                  w.select(machine);
+                  w.view({ type: "tab.select", id: item.id });
+                  M("");
+                },
+              };
+            }),
           ),
         )
       : [];
@@ -1848,7 +1811,9 @@ export function Workbench({
                   w={w}
                   coreInfo={coreInfo}
                   coreLoading={coreLoading}
-                  onRefreshCore={() => void loadCoreCandidates(true)}
+                  coreError={coreError}
+                  onLoadCore={loadCoreCached}
+                  onRefreshCore={refreshCoreNow}
                 />
                 <footer className="hd-settings-footer">
                   <button className="hd-ghost" onClick={() => popup("app.whats_new")}>

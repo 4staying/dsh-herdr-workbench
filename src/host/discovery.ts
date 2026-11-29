@@ -180,10 +180,11 @@ export async function listBinaries(d: Discovery): Promise<CandidateDiscoveryResu
       }
     }
   };
+  const loginPromise = win ? Promise.resolve<string | null>(null) : d.loginPath();
   await scan(d.path.split(sep), "path");
   await scan(usual, "usual");
   if (!win) {
-    const login = (await d.loginPath()) ?? "";
+    const login = (await loginPromise) ?? "";
     if (login) await scan(login.split(sep), "login");
   }
   return { candidates: found, configuredError };
@@ -228,13 +229,23 @@ export async function selectBinary(d: Discovery): Promise<string> {
     "herdr-core not found: install it independently or configure hcPath in the workbench",
   );
 }
-function liveDiscovery(configured: string | undefined, signal: AbortSignal): Discovery {
-  const run = async (exe: string, args: string[]) => {
+const LOGIN_PATH_TTL_MS = 300_000;
+const LOGIN_PATH_MISS_TTL_MS = 30_000;
+let cachedLoginPath: { value: string | null; at: number } | null = null;
+let loginPathInFlight: Promise<string | null> | null = null;
+
+function liveDiscovery(
+  configured: string | undefined,
+  signal: AbortSignal,
+  refresh = false,
+): Discovery {
+  const run = async (exe: string, args: string[], timeout = 3000) => {
     const work = exec(exe, args, {
       encoding: "utf8",
       shell: false,
       windowsHide: true,
-      timeout: 3000,
+      timeout,
+      killSignal: "SIGKILL",
       maxBuffer: 65536,
       signal,
     });
@@ -260,24 +271,48 @@ function liveDiscovery(configured: string | undefined, signal: AbortSignal): Dis
     },
     async loginPath() {
       signal.throwIfAborted();
-      try {
-        const v = await run(process.env.SHELL || "/bin/sh", [
-          "-lc",
-          `printf 'herdr-path[%s]herdr-path' "$PATH"`,
-        ]);
-        const path = /herdr-path\[([^\n]*)\]herdr-path/.exec(v)?.[1];
-        return path && path !== "$PATH" && path.split(delimiter).some(isAbsolute) ? path : null;
-      } catch {
-        return null;
-      }
+      if (
+        !refresh &&
+        cachedLoginPath &&
+        Date.now() - cachedLoginPath.at <
+          (cachedLoginPath.value ? LOGIN_PATH_TTL_MS : LOGIN_PATH_MISS_TTL_MS)
+      )
+        return cachedLoginPath.value;
+      if (!refresh && loginPathInFlight) return loginPathInFlight;
+      const pending = (async () => {
+        try {
+          const v = await run(
+            process.env.SHELL || "/bin/sh",
+            ["-lc", `printf 'herdr-path[%s]herdr-path' "$PATH"`],
+            2000,
+          );
+          const path = /herdr-path\[([^\n]*)\]herdr-path/.exec(v)?.[1];
+          const value =
+            path && path !== "$PATH" && path.split(delimiter).some(isAbsolute) ? path : null;
+          cachedLoginPath = { value, at: Date.now() };
+          return value;
+        } catch {
+          return cachedLoginPath?.value ?? null;
+        }
+      })();
+      let tracked: Promise<string | null> | undefined;
+      tracked = pending.finally(() => {
+        if (loginPathInFlight === tracked) loginPathInFlight = null;
+      });
+      loginPathInFlight = tracked;
+      return tracked;
     },
   };
 }
 export async function discover(configured: string | undefined, signal: AbortSignal) {
   return selectBinary(liveDiscovery(configured, signal));
 }
-export async function discoverCandidates(configured: string | undefined, signal: AbortSignal) {
-  return listBinaries(liveDiscovery(configured, signal));
+export async function discoverCandidates(
+  configured: string | undefined,
+  signal: AbortSignal,
+  refresh = false,
+) {
+  return listBinaries(liveDiscovery(configured, signal, refresh));
 }
 export type SshHost = {
   alias: string;

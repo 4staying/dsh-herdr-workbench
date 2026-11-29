@@ -672,8 +672,9 @@ function LaunchForm({
         </select>
       </label>
       {loading && (
-        <small className="hd-hint" role="status">
-          {t("checkingAgents")}
+        <small className="hd-hint hd-kv-loading" role="status">
+          <IconSpinner size={12} />
+          <span>{t("checkingAgents")}</span>
         </small>
       )}
       {discoveryError && (

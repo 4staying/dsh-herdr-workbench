@@ -185,7 +185,9 @@ export class HerdrHost {
   private users = 0;
   private idle?: ReturnType<typeof setTimeout>;
   private knownMachines: Fields[] = [];
+  private listingMachines?: Promise<{ machines: Fields[] }>;
   private probes = new Map<string, { at: number; commands: string; found: string[] }>();
+  private probingAgents = new Map<string, Promise<string[]>>();
   constructor(options: HostOptions = {}) {
     this.options = options;
   }
@@ -194,6 +196,7 @@ export class HerdrHost {
   private discoveredCandidates?: CoreCandidate[];
   private configuredCandidateError: string | null = null;
   private discoveredAt = 0;
+  private discovering?: Promise<CandidateDiscoveryResult>;
   private born = new Map<string, number>();
   private diagnostics = new Map<string, Promise<string | null>>();
   private async decorate(frame: Snapshot, wire: Wire): Promise<Snapshot> {
@@ -266,12 +269,19 @@ export class HerdrHost {
         hostname: hostname(),
       };
     }
-    const stale = !this.discoveredCandidates || Date.now() - this.discoveredAt > 15000;
+    const stale = !this.discoveredCandidates || Date.now() - this.discoveredAt > 300_000;
     if (refresh || stale) {
-      const result = await (this.options.discoverCandidates ?? discoverCandidates)(
-        this.options.hcPath,
-        this.shutdown.signal,
-      );
+      const scan =
+        !refresh && this.discovering
+          ? this.discovering
+          : (this.discovering = (
+              this.options.discoverCandidates
+                ? this.options.discoverCandidates(this.options.hcPath, this.shutdown.signal)
+                : discoverCandidates(this.options.hcPath, this.shutdown.signal, refresh)
+            ).finally(() => {
+              if (this.discovering === scan) this.discovering = undefined;
+            }));
+      const result = await scan;
       this.discoveredCandidates = result.candidates;
       this.configuredCandidateError = result.configuredError;
       this.discoveredAt = Date.now();
@@ -632,19 +642,28 @@ export class HerdrHost {
     return v ?? { message: r.stdout.trim() };
   }
   async machines(): Promise<{ machines: Fields[] }> {
-    const v = await this.cli(["machine", "ls", "--json"]);
-    if (!Array.isArray(v.machines)) throw new Error("Invalid hc machine list");
-    this.knownMachines = v.machines.filter((m: unknown) => object(m) && !m.temporary);
-    const rows = this.knownMachines.map((m) => ({
-      ...m,
-      ...(m.state === "needs_login" && typeof m.name === "string"
-        ? { loginCommand: `hc machine login ${quoteHint(m.name)}` }
-        : {}),
-      canRepair: this.identityChanged(m),
-    }));
-    for (const [name, m] of this.repairCache)
-      if (!this.knownMachines.some((v) => v.name === name)) rows.push({ ...m, canRepair: true });
-    return { machines: rows };
+    if (this.listingMachines) return this.listingMachines;
+    const pending = (async () => {
+      const v = await this.cli(["machine", "ls", "--json"]);
+      if (!Array.isArray(v.machines)) throw new Error("Invalid hc machine list");
+      this.knownMachines = v.machines.filter((m: unknown) => object(m) && !m.temporary);
+      const rows = this.knownMachines.map((m) => ({
+        ...m,
+        ...(m.state === "needs_login" && typeof m.name === "string"
+          ? { loginCommand: `hc machine login ${quoteHint(m.name)}` }
+          : {}),
+        canRepair: this.identityChanged(m),
+      }));
+      for (const [name, m] of this.repairCache)
+        if (!this.knownMachines.some((v) => v.name === name)) rows.push({ ...m, canRepair: true });
+      return { machines: rows };
+    })();
+    let tracked: Promise<{ machines: Fields[] }> | undefined;
+    tracked = pending.finally(() => {
+      if (this.listingMachines === tracked) this.listingMachines = undefined;
+    });
+    this.listingMachines = tracked;
+    return tracked;
   }
   async machineAdd(target: string) {
     targetSpec(target, "SSH target");
@@ -823,26 +842,37 @@ export class HerdrHost {
     const cache = this.probes.get(machine),
       key = JSON.stringify(commands);
     if (cache && cache.commands === key && Date.now() - cache.at < 60000) return [...cache.found];
-    let out: string;
-    try {
-      out = await this.probe(machine, agentProbe(commands, !!machine));
-    } catch (e) {
-      if (
-        machine &&
-        e instanceof CoreError &&
-        /cannot start sh: program not found/i.test(e.message)
-      )
-        out = await this.probe(machine, winProbe(commands));
-      else throw e;
-    }
-    if (!out.split(/\r?\n/).includes("herdr-check-complete"))
-      throw new Error("Installed-agent check did not complete");
-    const found = commands.filter((c) =>
-      out.split(/\r?\n/).some((l) => l.endsWith(`herdr-has:${c}`)),
-    );
-    if (this.probes.size > 256) this.probes.clear();
-    this.probes.set(machine, { at: Date.now(), commands: key, found });
-    return [...found];
+    const inflightKey = `${machine}\0${key}`;
+    const existing = this.probingAgents.get(inflightKey);
+    if (existing) return existing.then((found) => [...found]);
+    const pending = (async () => {
+      let out: string;
+      try {
+        out = await this.probe(machine, agentProbe(commands, !!machine));
+      } catch (e) {
+        if (
+          machine &&
+          e instanceof CoreError &&
+          /cannot start sh: program not found/i.test(e.message)
+        )
+          out = await this.probe(machine, winProbe(commands));
+        else throw e;
+      }
+      if (!out.split(/\r?\n/).includes("herdr-check-complete"))
+        throw new Error("Installed-agent check did not complete");
+      const found = commands.filter((c) =>
+        out.split(/\r?\n/).some((l) => l.endsWith(`herdr-has:${c}`)),
+      );
+      if (this.probes.size > 256) this.probes.clear();
+      this.probes.set(machine, { at: Date.now(), commands: key, found });
+      return found;
+    })();
+    let tracked: Promise<string[]> | undefined;
+    tracked = pending.finally(() => {
+      if (this.probingAgents.get(inflightKey) === tracked) this.probingAgents.delete(inflightKey);
+    });
+    this.probingAgents.set(inflightKey, tracked);
+    return tracked.then((found) => [...found]);
   }
   /** Directory picker only: children of the requested launch directory, never file bytes. Empty and '~' denote home. */
   async folders(machine: string, path: string): Promise<string[]> {
@@ -924,6 +954,10 @@ export class HerdrHost {
     this.binary = undefined;
     this.selectedBinary = undefined;
     this.discoveredCandidates = undefined;
+    this.discovering = undefined;
+    this.listingMachines = undefined;
+    this.probingAgents.clear();
+    this.probes.clear();
     this.configuredCandidateError = null;
     this.discoveredAt = 0;
     this.knownMachines = [];

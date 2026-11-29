@@ -257,6 +257,7 @@ export const en = {
   filterSpacesTabs: "Filter spaces and tabs",
   filterSpacesTabsPlaceholder: "Filter machines, spaces, tabs…",
   spacesAndTabs: "Spaces and tabs",
+  pickerPanesCount: "{count} panes",
 
   // Machines panel
   machinesIntro:
@@ -310,6 +311,7 @@ export const en = {
   aboutSession: "HC_SESSION",
   aboutHcMissing: "No hc binary detected on this machine",
   aboutHcRefresh: "Refresh",
+  aboutHcRefreshing: "Scanning…",
   workbenchTheme: "Color theme",
   switchThemeHint: "Theme: {current} (click to switch)",
   "theme.soft-dark": "Soft Dark",
@@ -634,6 +636,7 @@ export const zh: Record<MessageKey, string> = {
   filterSpacesTabs: "筛选空间与标签页",
   filterSpacesTabsPlaceholder: "筛选机器、空间、标签页…",
   spacesAndTabs: "空间与标签页",
+  pickerPanesCount: "{count} 个窗格",
 
   machinesIntro: "机器由官方 hc 登记。断开或移除机器不会终止远端任务。",
   addRemoteMachine: "添加远端机器（SSH 目标）",
@@ -684,6 +687,7 @@ export const zh: Record<MessageKey, string> = {
   aboutSession: "HC_SESSION",
   aboutHcMissing: "未在本机检测到可用的 hc 程序",
   aboutHcRefresh: "刷新",
+  aboutHcRefreshing: "检测中…",
   workbenchTheme: "护眼配色",
   switchThemeHint: "当前配色：{current}（点击切换）",
   "theme.soft-dark": "深灰护眼",

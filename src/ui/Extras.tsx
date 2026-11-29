@@ -7,13 +7,25 @@ import { commandLabel, sectionLabel } from "../model/labels.ts";
 import { DSH_RESERVED_STROKES } from "../model/palette.ts";
 import { IconSearch, IconCopy } from "./Icons.tsx";
 
-export type PickItem = { id: string; label: string; hint?: string; run(): void };
+export type PickItem = {
+  id: string;
+  label: string;
+  hint?: string;
+  status?: string | null;
+  active?: boolean;
+  run(): void;
+};
 
 /** Picker navigation is local: Escape closes through the enclosing dialog; Enter never falls through to the PTY. */
 export function Picker({ items }: { items: PickItem[] }) {
   const t = useT();
   const [q, Q] = React.useState(""),
-    [i, I] = React.useState(0);
+    [i, I] = React.useState(() =>
+      Math.max(
+        0,
+        items.findIndex((x) => x.active),
+      ),
+    );
   const rows = items.filter((x) =>
     (x.label + " " + (x.hint ?? "")).toLowerCase().includes(q.toLowerCase()),
   );
@@ -52,11 +64,17 @@ export function Picker({ items }: { items: PickItem[] }) {
           <button
             role="option"
             aria-selected={sel === j}
+            data-active={x.active ? "true" : undefined}
             className="hd-list-item"
             key={x.id}
             onClick={x.run}
           >
-            <strong>{x.label}</strong>
+            <span className="hd-picker-main">
+              {x.status && ["working", "blocked", "done"].includes(x.status) && (
+                <span className="hd-tab-dot" data-status={x.status} aria-hidden="true" />
+              )}
+              <strong>{x.label}</strong>
+            </span>
             <small className="hd-picker-hint">{x.hint}</small>
           </button>
         ))}

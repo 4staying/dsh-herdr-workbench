@@ -658,3 +658,43 @@ test("both descriptor faces preserve opaque JSON keys; no silent integer corrupt
   assert.throws(() => schemas.docGet.parse({ machine: "-bad" }));
   assert.throws(() => schemas.installedAgents.parse({ machine: "", commands: ["-bad"] }));
 });
+test("document updates with zero remote machines refresh docs without re-listing machines", async () => {
+  let machineCalls = 0,
+    docCalls = 0;
+  let releaseStream!: () => void;
+  const end = new Promise<void>((r) => (releaseStream = r));
+  const api = {
+    async call(method: string) {
+      if (method === "hello") return { version: "0.1.22", generation: 1 };
+      if (method === "machines") {
+        machineCalls++;
+        return { machines: [] };
+      }
+      if (method === "docGet") {
+        docCalls++;
+        return { version: docCalls, value: { spaces: [] } };
+      }
+      return {};
+    },
+    async stream(_name: string, _args: unknown, sig?: AbortSignal) {
+      sig?.addEventListener("abort", releaseStream, { once: true });
+      return {
+        dispose() {
+          releaseStream();
+        },
+        async *[Symbol.asyncIterator]() {
+          yield { terminals: [], docs: true, machines: true, exited: [] };
+          yield { terminals: [], docs: true, machines: false, exited: [] };
+          await end;
+        },
+      };
+    },
+  } as any;
+  const w = new Workspace(api);
+  const run = w.connect();
+  while (docCalls < 2) await new Promise((r) => setTimeout(r, 5));
+  w.disconnect();
+  await run;
+  assert.equal(machineCalls, 1);
+  assert.equal(docCalls, 2);
+});

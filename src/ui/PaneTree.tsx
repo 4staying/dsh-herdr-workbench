@@ -22,7 +22,12 @@ export function NodeView({
   const vertical = n.type === "column";
   const s = n.size;
   const style: React.CSSProperties = {
-    flex: s?.px !== undefined ? `0 0 ${s.px}px` : `${s?.weight ?? 1} 1 0`,
+    flex:
+      zoom && !isContainer(n)
+        ? "1 1 0"
+        : s?.px !== undefined
+          ? `0 0 ${s.px}px`
+          : `${s?.weight ?? 1} 1 0`,
   };
   // Containers choose their axis; a pane leaf is always a column (header over
   // the terminal). Setting the axis on every node made the leaf a row.
