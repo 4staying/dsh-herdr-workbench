@@ -10,10 +10,13 @@ import type {
   TerminalPaneProps,
   TerminalDispatch,
   TerminalSettings,
+  WorkbenchTheme,
 } from "./contracts";
 import { Attachment } from "./attachment";
 import {
+  colorLuminance,
   externalUrl,
+  hexOf,
   listenInput,
   logicalLine,
   searchView,
@@ -50,96 +53,119 @@ function appearance(s?: TerminalSettings) {
 }
 const colour = (v: unknown, fallback: string) =>
   typeof v === "string" ? hexOf(v, fallback) : fallback;
-function hexOf(value: string | undefined, fallback: string) {
-  const s = (value ?? "").trim();
-  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
-  if (/^#[0-9a-f]{3}$/i.test(s))
-    return (
-      "#" +
-      [...s.slice(1)]
-        .map((c) => c + c)
-        .join("")
-        .toLowerCase()
-    );
-  const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
-  if (m)
-    return (
-      "#" +
-      [m[1]!, m[2]!, m[3]!]
-        .map((n) =>
-          Math.max(0, Math.min(255, Math.round(+n)))
-            .toString(16)
-            .padStart(2, "0"),
-        )
-        .join("")
-    );
-  return fallback;
-}
-function luminance(hex: string) {
-  const v = [1, 3, 5]
-    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
-  return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
-}
 function rgba(hex: string, alpha: number) {
   const n = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return `rgba(${n[0]}, ${n[1]}, ${n[2]}, ${alpha})`;
 }
 const ANSI_DARK = {
-  black: "#2b2f36",
-  red: "#ff7b72",
-  green: "#7ee787",
-  yellow: "#e3c46b",
-  blue: "#79b8ff",
-  magenta: "#d2a8ff",
-  cyan: "#76e3ea",
-  white: "#e6edf3",
-  brightBlack: "#6e7681",
-  brightRed: "#ffa198",
-  brightGreen: "#aff5b4",
-  brightYellow: "#f2cc60",
-  brightBlue: "#a5d6ff",
-  brightMagenta: "#e2c5ff",
-  brightCyan: "#b3f0ff",
-  brightWhite: "#ffffff",
+  black: "#2b303b",
+  red: "#e06c75",
+  green: "#7bc275",
+  yellow: "#e0af68",
+  blue: "#7aa2f7",
+  magenta: "#bb9af7",
+  cyan: "#6ec6d4",
+  white: "#cfd6e3",
+  brightBlack: "#636d83",
+  brightRed: "#f08a92",
+  brightGreen: "#9ad694",
+  brightYellow: "#ecc688",
+  brightBlue: "#9bb9fa",
+  brightMagenta: "#d0b7fa",
+  brightCyan: "#8fd8e3",
+  brightWhite: "#e6edf3",
+};
+const ANSI_WARM_DARK = {
+  black: "#322e29",
+  red: "#ea6962",
+  green: "#a9b665",
+  yellow: "#d8a657",
+  blue: "#7daea3",
+  magenta: "#d3869b",
+  cyan: "#89b482",
+  white: "#d4c8b4",
+  brightBlack: "#7c7265",
+  brightRed: "#f2857f",
+  brightGreen: "#beca7e",
+  brightYellow: "#e5bc77",
+  brightBlue: "#9bc4bb",
+  brightMagenta: "#e2a2b4",
+  brightCyan: "#a3c99c",
+  brightWhite: "#efe7d6",
 };
 const ANSI_LIGHT = {
-  black: "#24292f",
-  red: "#b42318",
-  green: "#1a7f37",
-  yellow: "#7d4e00",
-  blue: "#0969da",
-  magenta: "#8250df",
-  cyan: "#0f6f73",
-  white: "#6e7781",
-  brightBlack: "#57606a",
-  brightRed: "#cf222e",
-  brightGreen: "#116329",
-  brightYellow: "#8a5a00",
-  brightBlue: "#0550ae",
-  brightMagenta: "#6639ba",
-  brightCyan: "#0b6a70",
-  brightWhite: "#24292f",
+  black: "#2a2d32",
+  red: "#b8322a",
+  green: "#257845",
+  yellow: "#945a0c",
+  blue: "#2c5db5",
+  magenta: "#7646b8",
+  cyan: "#197074",
+  white: "#6c7078",
+  brightBlack: "#5c6068",
+  brightRed: "#cf3f37",
+  brightGreen: "#1d6338",
+  brightYellow: "#7d4a07",
+  brightBlue: "#204c9e",
+  brightMagenta: "#6136a1",
+  brightCyan: "#135d61",
+  brightWhite: "#2a2d32",
 };
-/** Terminal colours follow the DSH theme: background, text, cursor and a
- * readable ANSI set for light or dark surfaces. */
-function terminalTheme(el: HTMLElement) {
+const PRESET_THEMES = {
+  "soft-dark": {
+    background: "#181b21",
+    foreground: "#e2e8f0",
+    cursor: "#7aa2f7",
+    cursorAccent: "#181b21",
+    selectionBackground: "rgba(122, 162, 247, 0.28)",
+    ...ANSI_DARK,
+  },
+  "warm-dark": {
+    background: "#1f1d1a",
+    foreground: "#ece4d4",
+    cursor: "#d8a657",
+    cursorAccent: "#1f1d1a",
+    selectionBackground: "rgba(216, 166, 87, 0.28)",
+    ...ANSI_WARM_DARK,
+  },
+  "paper-light": {
+    background: "#eceae3",
+    foreground: "#1f2328",
+    cursor: "#3664c2",
+    cursorAccent: "#eceae3",
+    selectionBackground: "rgba(54, 100, 194, 0.2)",
+    ...ANSI_LIGHT,
+  },
+} as const;
+/** Terminal colours use the selected eye-comfort preset, or follow DSH's theme
+ * when set to "follow-dsh". */
+function terminalTheme(el: HTMLElement, preset?: WorkbenchTheme) {
+  if (preset && preset !== "follow-dsh" && preset in PRESET_THEMES)
+    return { ...PRESET_THEMES[preset] };
   const surface = (el.closest?.(".hd-term") as HTMLElement | null) ?? el;
   const style = getComputedStyle(surface),
-    background = hexOf(style.backgroundColor, "#151517"),
-    foreground = hexOf(style.color, "#e6edf3"),
+    background = hexOf(style.backgroundColor, "#181b21"),
+    rawForeground = hexOf(style.color, "#d8dee9"),
     accent = hexOf(
-      style.getPropertyValue("--dsw-alias-state-business-primary") ||
+      style.getPropertyValue("--accent") ||
+        style.getPropertyValue("--dsw-alias-state-business-primary") ||
         style.getPropertyValue("--dsw-alias-brand-primary"),
       "#4176e6",
     ),
-    light = luminance(background) > 0.5;
+    bgLum = colorLuminance(background),
+    light = bgLum > 0.5,
+    foreground =
+      Math.abs(bgLum - colorLuminance(rawForeground)) < 0.25
+        ? light
+          ? "#24292f"
+          : "#d8dee9"
+        : rawForeground;
   return {
     background,
     foreground,
     cursor: accent,
     cursorAccent: background,
-    selectionBackground: rgba(accent, light ? 0.22 : 0.35),
+    selectionBackground: rgba(accent, light ? 0.22 : 0.3),
     ...(light ? ANSI_LIGHT : ANSI_DARK),
   };
 }
@@ -196,6 +222,7 @@ function sameSettings(a?: TerminalSettings, b?: TerminalSettings) {
   if (a === b) return true;
   if (!a || !b) return false;
   return (
+    a.theme === b.theme &&
     a.paneScrollbars === b.paneScrollbars &&
     a.copyOnSelect === b.copyOnSelect &&
     a.clipboardWrite === b.clipboardWrite &&
@@ -240,6 +267,7 @@ function TerminalView(props: TerminalPaneProps) {
     dispatch: TerminalDispatch;
     measure(): void;
     view(): void;
+    applyTheme(): void;
   } | null>(null);
   const showSearch = () => {
     setFind(true);
@@ -278,8 +306,8 @@ function TerminalView(props: TerminalPaneProps) {
         if (url) window.open(url, "_blank", "noopener,noreferrer");
       }
     }
-    const initialTheme = terminalTheme(el);
-    let lastThemeKey = `${initialTheme.background}|${initialTheme.foreground}|${initialTheme.cursor}`;
+    const initialTheme = terminalTheme(el, latest.current.settings?.theme);
+    let lastThemeKey = `${latest.current.settings?.theme ?? ""}|${initialTheme.background}|${initialTheme.foreground}|${initialTheme.cursor}`;
     const term = new Terminal({
       ...appearance(latest.current.settings),
       allowProposedApi: true,
@@ -303,11 +331,11 @@ function TerminalView(props: TerminalPaneProps) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    // DSH can switch light/dark without remounting the plugin.
+    // DSH or user theme preferences can switch without remounting the plugin.
     const applyTheme = () => {
       if (dom.signal.aborted) return;
-      const nextTheme = terminalTheme(el);
-      const nextKey = `${nextTheme.background}|${nextTheme.foreground}|${nextTheme.cursor}`;
+      const nextTheme = terminalTheme(el, latest.current.settings?.theme);
+      const nextKey = `${latest.current.settings?.theme ?? ""}|${nextTheme.background}|${nextTheme.foreground}|${nextTheme.cursor}`;
       if (nextKey === lastThemeKey) return;
       lastThemeKey = nextKey;
       term.options.theme = nextTheme;
@@ -482,6 +510,7 @@ function TerminalView(props: TerminalPaneProps) {
       dispatch,
       measure,
       view,
+      applyTheme,
     };
     const resizeObserver = new ResizeObserver(scheduleMeasure);
     resizeObserver.observe(el);
@@ -774,6 +803,9 @@ function TerminalView(props: TerminalPaneProps) {
     }
     r.measure();
   }, [settingsKey, attempt]);
+  React.useEffect(() => {
+    ref.current?.applyTheme();
+  }, [props.settings?.theme, attempt]);
   React.useEffect(() => {
     if (find) ref.current?.find(query, false);
   }, [find, query, attempt]);

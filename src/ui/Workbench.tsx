@@ -27,7 +27,7 @@ import {
 import { act, type Args, type Controls } from "../model/actions.ts";
 import { expandBinding, resolveKey } from "../model/keymap.ts";
 import { parseNotes, unseenNotes } from "../model/notes.ts";
-import { cleanPrefs, defaults, type Prefs } from "../model/prefs.ts";
+import { cleanPrefs, defaults, WORKBENCH_THEMES, type Prefs } from "../model/prefs.ts";
 import { dismissToast, enqueueToast, type Toast } from "../model/toast.ts";
 import { Workspace, where } from "../model/workspace.ts";
 import {
@@ -57,6 +57,7 @@ import {
   IconLayers,
   IconMaximize,
   IconMinimize,
+  IconMoon,
   IconMore,
   IconPanelLeft,
   IconPlus,
@@ -67,6 +68,7 @@ import {
   IconSpinner,
   IconSplitDown,
   IconSplitRight,
+  IconSun,
   IconTerminal,
   IconWorkbench,
 } from "./Icons.tsx";
@@ -91,6 +93,56 @@ function persist(k: string, v: unknown) {
 }
 
 const txt = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+type CoreOriginKey =
+  | "configured"
+  | "homebrew"
+  | "app-bundle"
+  | "local-bin"
+  | "cargo"
+  | "mise"
+  | "nix"
+  | "system"
+  | "custom";
+
+interface CoreCandidateItem {
+  path: string;
+  resolvedPath: string;
+  displayPath: string;
+  resolvedDisplayPath: string | null;
+  version: string;
+  source: "configured" | "path" | "usual" | "login";
+  origin: CoreOriginKey;
+  aliases: string[];
+  selected: boolean;
+}
+
+interface CoreCandidatesInfo {
+  candidates: CoreCandidateItem[];
+  selectedPath: string | null;
+  session: string | null;
+  configuredPath: string | null;
+  configuredError: string | null;
+  hostname: string;
+}
+
+const CORE_ORIGINS = new Set<CoreOriginKey>([
+  "configured",
+  "homebrew",
+  "app-bundle",
+  "local-bin",
+  "cargo",
+  "mise",
+  "nix",
+  "system",
+  "custom",
+]);
+
+function coreOriginLabel(t: Translator, origin: string): string {
+  return CORE_ORIGINS.has(origin as CoreOriginKey)
+    ? t(`coreOrigin.${origin as CoreOriginKey}` as MessageKey)
+    : t("coreOrigin.custom");
+}
 
 function hasRegion(r: ChromeRegion | null, id: string): boolean {
   if (!r) return false;
@@ -138,6 +190,54 @@ export function Workbench({
     [msg, Msg] = React.useState(""),
     [toasts, setToasts] = React.useState<Toast[]>([]),
     [viewed, V] = React.useState<string[]>([]);
+  const [coreInfo, setCoreInfo] = React.useState<CoreCandidatesInfo | null>(null);
+  const [coreLoading, setCoreLoading] = React.useState(false);
+  const [coreSwitching, setCoreSwitching] = React.useState(false);
+  const [coreError, setCoreError] = React.useState("");
+  const coreSeq = React.useRef(0);
+  const loadCoreCandidates = React.useCallback(
+    async (refresh = false) => {
+      const seq = ++coreSeq.current;
+      setCoreLoading(true);
+      setCoreError("");
+      try {
+        const result = (await api.call("coreCandidates", { refresh })) as CoreCandidatesInfo;
+        if (seq !== coreSeq.current) return;
+        setCoreInfo(result);
+      } catch (e) {
+        if (seq !== coreSeq.current) return;
+        setCoreError(txt(e));
+      } finally {
+        if (seq === coreSeq.current) setCoreLoading(false);
+      }
+    },
+    [api],
+  );
+  const pickCoreCandidate = React.useCallback(
+    async (path: string) => {
+      const seq = ++coreSeq.current;
+      setCoreSwitching(true);
+      setCoreError("");
+      try {
+        const result = (await api.call("selectCore", { path })) as CoreCandidatesInfo;
+        if (seq !== coreSeq.current) return;
+        setCoreInfo(result);
+      } catch (e) {
+        if (seq !== coreSeq.current) return;
+        setCoreError(tRef.current("coreSwitchFailed", { error: txt(e) }));
+      } finally {
+        if (seq === coreSeq.current) setCoreSwitching(false);
+      }
+    },
+    [api],
+  );
+  React.useEffect(() => {
+    if (w.phase !== "off") return;
+    void loadCoreCandidates(false);
+    return () => {
+      coreSeq.current++;
+    };
+  }, [w.phase, loadCoreCandidates]);
   const [sidebarMode, setSidebarModeState] = React.useState<"open" | "rail" | "hidden">(() => {
     const saved = stored<string>("sidebar.mode", "open");
     return saved === "rail" || saved === "hidden" ? saved : "open";
@@ -621,12 +721,6 @@ export function Workbench({
           >
             {label}
           </button>
-          {(cwd || address) && (
-            <small className="hd-pane-meta" title={cwd ? `${cwd} (${address})` : address}>
-              {cwd || address}
-            </small>
-          )}
-          <span className="hd-spacer" />
           {status === "working" && (
             <span className="hd-agent-badge-working" title={t("status.working")}>
               <IconSpinner size={12} />
@@ -638,6 +732,12 @@ export function Workbench({
           {status === "done" && (
             <span className="hd-tab-dot" data-status="done" title={t("status.done")} />
           )}
+          {(cwd || address) && (
+            <small className="hd-pane-meta" title={cwd ? `${cwd} (${address})` : address}>
+              {cwd || address}
+            </small>
+          )}
+          <span className="hd-spacer" />
           <div className="hd-pane-tools">
             {address && (
               <>
@@ -1325,6 +1425,7 @@ export function Workbench({
     <I18nContext.Provider value={t}>
       <section
         className="hd-work"
+        data-theme={prefs.theme}
         ref={root}
         aria-label={t("name")}
         onKeyDown={(e) => {
@@ -1437,6 +1538,26 @@ export function Workbench({
             </button>
             <button
               className="hd-icon-button"
+              aria-label={t("switchThemeHint", {
+                current: t(`theme.${prefs.theme}` as MessageKey),
+              })}
+              title={t("switchThemeHint", {
+                current: t(`theme.${prefs.theme}` as MessageKey),
+              })}
+              onClick={() => {
+                const idx = WORKBENCH_THEMES.indexOf(prefs.theme);
+                const next = WORKBENCH_THEMES[(idx + 1) % WORKBENCH_THEMES.length]!;
+                setPrefs({ ...prefs, theme: next });
+              }}
+            >
+              {prefs.theme === "soft-dark" || prefs.theme === "warm-dark" ? (
+                <IconMoon size={15} />
+              ) : (
+                <IconSun size={15} />
+              )}
+            </button>
+            <button
+              className="hd-icon-button"
               aria-label={t("settings")}
               title={t("settings")}
               onClick={() => popup("app.settings")}
@@ -1497,8 +1618,124 @@ export function Workbench({
               </div>
               <h2>{t("connectTitle")}</h2>
               <p>{t("connectHint")}</p>
+              <section className="hd-core-picker" aria-label={t("coreCandidatesTitle")}>
+                <div className="hd-core-picker-head">
+                  <div className="hd-core-picker-title">
+                    <strong>{t("coreCandidatesTitle")}</strong>
+                    {coreInfo && <small className="hd-count">{coreInfo.candidates.length}</small>}
+                  </div>
+                  <div className="hd-core-picker-meta">
+                    {coreInfo && (
+                      <span className="hd-core-meta-text" title={coreInfo.hostname}>
+                        {coreInfo.hostname ? `${coreInfo.hostname} · ` : ""}
+                        {coreInfo.session
+                          ? t("coreSessionNamed", { session: coreInfo.session })
+                          : t("coreSessionDefault")}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="hd-icon-btn hd-core-refresh"
+                      aria-label={t("coreCandidatesRescan")}
+                      title={t("coreCandidatesRescan")}
+                      disabled={coreLoading || coreSwitching}
+                      onClick={() => void loadCoreCandidates(true)}
+                    >
+                      <IconRefresh size={13} className={coreLoading ? "hd-spin" : undefined} />
+                    </button>
+                  </div>
+                </div>
+                {coreInfo?.configuredError && coreInfo.configuredPath && (
+                  <div className="hd-core-warn" role="status">
+                    <IconAlert size={13} />
+                    <span>{t("coreConfiguredMissing", { path: coreInfo.configuredPath })}</span>
+                  </div>
+                )}
+                {coreLoading && !coreInfo ? (
+                  <div className="hd-core-state">
+                    <IconSpinner size={13} />
+                    <span>{t("coreCandidatesScanning")}</span>
+                  </div>
+                ) : coreError && !coreInfo ? (
+                  <div
+                    className={`hd-core-state${/404|not found|not mounted/i.test(coreError) ? " hd-core-state-hint" : " hd-core-state-error"}`}
+                    role="status"
+                  >
+                    <IconAlert size={14} />
+                    <span>
+                      {/404|not found/i.test(coreError)
+                        ? t("coreHostRestartNeeded")
+                        : t("coreCandidatesError", { error: coreError })}
+                    </span>
+                  </div>
+                ) : coreInfo && coreInfo.candidates.length > 0 ? (
+                  <>
+                    <div
+                      className="hd-core-list"
+                      role="radiogroup"
+                      aria-label={t("coreCandidatesTitle")}
+                    >
+                      {coreInfo.candidates.map((c) => {
+                        const metaParts: string[] = [];
+                        if (c.resolvedDisplayPath && c.resolvedDisplayPath !== c.displayPath)
+                          metaParts.push(`→ ${c.resolvedDisplayPath}`);
+                        if (c.aliases.length > 0)
+                          metaParts.push(t("coreAliasesCount", { count: c.aliases.length }));
+                        return (
+                          <button
+                            key={c.path}
+                            type="button"
+                            role="radio"
+                            aria-checked={c.selected}
+                            className="hd-core-option"
+                            data-selected={c.selected ? "true" : undefined}
+                            disabled={coreSwitching}
+                            title={c.path}
+                            onClick={() => {
+                              if (!c.selected) void pickCoreCandidate(c.path);
+                            }}
+                          >
+                            <span className="hd-core-radio" aria-hidden="true" />
+                            <span className="hd-core-main">
+                              <code className="hd-core-path">{c.displayPath}</code>
+                              {metaParts.length > 0 && (
+                                <span className="hd-core-sub" title={c.resolvedPath}>
+                                  {metaParts.join(" · ")}
+                                </span>
+                              )}
+                            </span>
+                            <span className="hd-core-tags">
+                              <span className="hd-core-ver">hc {c.version}</span>
+                              <span className="hd-core-origin">{coreOriginLabel(t, c.origin)}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {coreError && (
+                      <div className="hd-core-warn" role="status">
+                        <IconAlert size={13} />
+                        <span>{coreError}</span>
+                      </div>
+                    )}
+                    <div className="hd-core-foot">{t("coreCandidatesHint")}</div>
+                  </>
+                ) : (
+                  <div className="hd-core-empty">
+                    <strong>{t("coreCandidatesEmpty")}</strong>
+                    <span>{t("coreCandidatesEmptyHint")}</span>
+                  </div>
+                )}
+              </section>
               <div className="hd-empty-actions">
-                <button className="hd-primary hd-btn-lg" onClick={start}>
+                <button
+                  className="hd-primary hd-btn-lg"
+                  disabled={
+                    coreSwitching ||
+                    (!coreLoading && !coreError && coreInfo !== null && !coreInfo.candidates.length)
+                  }
+                  onClick={start}
+                >
                   {t("connect")}
                 </button>
                 <button className="hd-outline hd-btn-lg" onClick={() => popup("app.welcome")}>
@@ -1677,7 +1914,10 @@ export function Workbench({
             ) : (
               <Welcome
                 connected={online}
-                connect={start}
+                connect={() => {
+                  M("");
+                  start();
+                }}
                 launch={() => popup("launch", { kind: "space" })}
                 machines={() => popup("machines")}
               />

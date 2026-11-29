@@ -1,0 +1,68 @@
+name: Build & Release DSH Plugin
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build plugin bundle
+        run: npm run build
+
+      - name: Run offline tests & syntax check
+        run: |
+          npm test
+          node --check bundle/dist/client.js
+          node --check bundle/dist/index.js
+
+      - name: Sync bundle version from release tag (if semver)
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].*)?$ ]]; then
+            cd bundle
+            npm version "$VERSION" --no-git-tag-version --allow-same-version
+          fi
+
+      - name: Pack DSH plugin tarball and bundle zip
+        run: |
+          mkdir -p release-assets
+          (cd bundle && npm pack --pack-destination ../release-assets)
+          (cd bundle && zip -r ../release-assets/dsh-herdr-workbench-bundle.zip .)
+          ls -lh release-assets
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-herdr-workbench-bundle
+          path: release-assets/*
+
+      - name: Upload assets to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" release-assets/* --clobber

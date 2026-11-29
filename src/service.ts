@@ -143,6 +143,12 @@ export default class HerdrWorkbench extends TypertRemoteService {
   @Remote folders(r: Input<"folders">) {
     return this.call("folders", r, () => this.core.folders(r.machine, r.path));
   }
+  @Remote coreCandidates(r: Input<"coreCandidates">) {
+    return this.call("coreCandidates", r, () => this.core.coreCandidates(r.refresh));
+  }
+  @Remote selectCore(r: Input<"selectCore">) {
+    return this.call("selectCore", r, () => this.core.selectCore(r.path));
+  }
   @Remote coreStatus(r: Input<"coreStatus">) {
     return this.call("coreStatus", r, () => this.core.coreStatus());
   }

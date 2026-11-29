@@ -199,3 +199,59 @@ test("a fake core that never greets fails the hello with a bounded timeout and r
   await assert.rejects(host.hello(), /timed out|hello/i);
   await tick(100);
 });
+
+test("selecting between two verified fake hc binaries routes hello to the chosen candidate", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "herdr-fake-hc-pick-"));
+  const makeFake = async (name: string, ver: string) => {
+    const exe = join(dir, name);
+    await writeFile(
+      exe,
+      `#!/usr/bin/env node
+const argv=process.argv.slice(2);
+if(argv[0]==='--version'){process.stdout.write('hc ${ver}\\n');process.exit(0)}
+let buf=Buffer.alloc(0);
+process.stdin.on('data',d=>{
+  buf=Buffer.concat([buf,d]);
+  const i=buf.indexOf(10);
+  if(i<0)return;
+  process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:0,result:{generation:1,version:'${ver}',methods:['terminal.run','terminal.list','terminal.kill','terminal.label','terminal.attach','terminal.keep','doc.get','doc.set','events.subscribe'],features:[],core:{name:'local',id:'c-${ver}'}}})+'\\n');
+});
+process.stdin.on('end',()=>process.exit(0));
+`,
+    );
+    await chmod(exe, 0o755);
+    return exe;
+  };
+  const a = await makeFake("hc-a", "0.1.21");
+  const b = await makeFake("hc-b", "0.1.22");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const host = new HerdrHost({
+    discoverCandidates: async () => ({
+      configuredError: null,
+      candidates: [
+        {
+          path: a,
+          resolvedPath: a,
+          version: "0.1.21",
+          source: "path",
+          origin: "custom",
+          aliases: [],
+        },
+        {
+          path: b,
+          resolvedPath: b,
+          version: "0.1.22",
+          source: "usual",
+          origin: "local-bin",
+          aliases: [],
+        },
+      ],
+    }),
+  });
+  t.after(() => host.dispose());
+  const list = await host.coreCandidates();
+  assert.equal(list.selectedPath, a);
+  await host.selectCore(b);
+  const hello = await host.hello();
+  assert.equal(hello.version, "0.1.22");
+});

@@ -72,7 +72,9 @@ export type TerminalDispatch = {
    * completion, with rejects for invalid input or unavailable capabilities. */
   execute?(command: string, args?: Record<string, unknown>): Promise<boolean>;
 };
+export type WorkbenchTheme = "soft-dark" | "warm-dark" | "paper-light" | "follow-dsh";
 export interface TerminalSettings {
+  theme?: WorkbenchTheme;
   fontSize?: number;
   fontFamily?: string;
   scrollback?: number;

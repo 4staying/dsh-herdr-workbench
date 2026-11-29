@@ -17,10 +17,13 @@ test("untrusted stored preferences keep defaults for wrong types and out-of-rang
     { lineHeight: 0.1 },
     { fontWeight: 50 },
     { alerts: "yes" },
+    { theme: "neon-invalid" },
+    { theme: 123 },
     { keys: "nope" },
     { keys: { global: 5 } },
   ]) {
     const p = cleanPrefs(raw);
+    assert.equal(p.theme, base.theme);
     assert.ok(p.zoom >= 0.5 && p.zoom <= 3, `zoom ${p.zoom}`);
     assert.ok(p.fontSize! >= 7 && p.fontSize! <= 60);
     assert.ok(p.lineHeight! >= 1 && p.lineHeight! <= 2);
@@ -35,6 +38,7 @@ test("valid stored values are preserved and the key map is validated", () => {
     global: { ...defaults().keys.global, "ctrl-shift-y": "tab.new" },
   };
   const p = cleanPrefs({
+    theme: "warm-dark",
     zoom: 1.4,
     fontSize: 18,
     lineHeight: 1.2,
@@ -50,6 +54,7 @@ test("valid stored values are preserved and the key map is validated", () => {
     fontFamily: "JetBrains Mono",
     keys,
   });
+  assert.equal(p.theme, "warm-dark");
   assert.equal(p.zoom, 1.4);
   assert.equal(p.fontSize, 18);
   assert.equal(p.fontWeight, 600);

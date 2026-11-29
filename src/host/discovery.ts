@@ -1,11 +1,35 @@
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import { glob, readFile, stat } from "node:fs/promises";
+import { glob, readFile, realpath, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { versionCompare } from "../model/version.ts";
 export { versionCompare };
 import { promisify } from "node:util";
 const exec = promisify(execFile);
+const HC_VERSION_RE = /^hc (\d+\.\d+\.\d+(?:[-+].*)?)$/;
+export type CoreCandidateSource = "configured" | "path" | "usual" | "login";
+export type CoreCandidateOrigin =
+  | "configured"
+  | "homebrew"
+  | "app-bundle"
+  | "local-bin"
+  | "cargo"
+  | "mise"
+  | "nix"
+  | "system"
+  | "custom";
+export interface CoreCandidate {
+  path: string;
+  resolvedPath: string;
+  version: string;
+  source: CoreCandidateSource;
+  origin: CoreCandidateOrigin;
+  aliases: string[];
+}
+export interface CandidateDiscoveryResult {
+  candidates: CoreCandidate[];
+  configuredError: string | null;
+}
 interface Discovery {
   home: string;
   path: string;
@@ -13,21 +37,11 @@ interface Discovery {
   configured?: string;
   version: (file: string) => Promise<string | null>;
   loginPath: () => Promise<string | null>;
+  realpath?: (file: string) => Promise<string>;
   localAppData?: string;
 }
-/** Both probe functions are injectable. Never run login shells or real binaries in fixture tests. */
-export async function selectBinary(d: Discovery): Promise<string> {
-  const dir = (p: string) => (p.startsWith("~/") ? join(d.home, p.slice(2)) : p);
-  const candidates = new Set<string>();
-  const tryFile = async (p: string) => {
-    if (!isAbsolute(p) || candidates.has(p)) return false;
-    candidates.add(p);
-    const v = await d.version(p);
-    return typeof v === "string" && /^hc \d+\.\d+\.\d+(?:[-+].*)?$/.test(v.trim());
-  };
-  const win = d.platform === "win32",
-    sep = win ? ";" : ":";
-  const usual = win
+function usualDirs(d: Pick<Discovery, "home" | "platform" | "localAppData">): string[] {
+  return d.platform === "win32"
     ? [
         join(d.localAppData ?? join(d.home, "AppData/Local"), "Programs/herdr-core"),
         join(d.home, ".cargo/bin"),
@@ -47,6 +61,146 @@ export async function selectBinary(d: Discovery): Promise<string> {
             ]
           : []),
       ];
+}
+function inferOrigin(
+  p: string,
+  resolved: string,
+  source: CoreCandidateSource,
+  home: string,
+): CoreCandidateOrigin {
+  if (source === "configured") return "configured";
+  const norm = (s: string) => s.replace(/\\/g, "/");
+  const a = norm(resolved),
+    b = norm(p),
+    h = norm(home).replace(/\/+$/, "");
+  if (
+    a.includes("/Cellar/") ||
+    a.includes("/opt/homebrew/") ||
+    b.startsWith("/opt/homebrew/") ||
+    a.includes("/homebrew/")
+  )
+    return "homebrew";
+  if (
+    a.includes("/Contents/MacOS/herdr-core") ||
+    a.includes("Herdr Core.app/") ||
+    a.includes("/.local/share/herdr-core/") ||
+    b.includes("/.local/share/herdr-core/")
+  )
+    return "app-bundle";
+  if (a.includes("/.cargo/bin/") || b.includes("/.cargo/bin/")) return "cargo";
+  if (a.includes("/mise/") || b.includes("/mise/")) return "mise";
+  if (
+    a.includes("/nix/store/") ||
+    a.includes("/.nix-profile/") ||
+    b.includes("/.nix-profile/") ||
+    b.startsWith("/run/current-system/")
+  )
+    return "nix";
+  if (
+    (h && (b.startsWith(h + "/.local/bin/") || a.startsWith(h + "/.local/bin/"))) ||
+    a.includes("/Programs/herdr-core/") ||
+    b.includes("/Programs/herdr-core/")
+  )
+    return "local-bin";
+  if (b.startsWith("/usr/local/bin/") || b.startsWith("/usr/bin/")) return "system";
+  return "custom";
+}
+export function shortenHome(p: string, home = homedir()): string {
+  const cleanHome = home.replace(/[/\\]+$/, "");
+  if (!cleanHome) return p;
+  if (p === cleanHome) return "~";
+  if (p.startsWith(cleanHome + "/") || p.startsWith(cleanHome + "\\"))
+    return "~" + p.slice(cleanHome.length);
+  return p;
+}
+/** Both probe functions are injectable. Never run login shells or real binaries in fixture tests. */
+export async function listBinaries(d: Discovery): Promise<CandidateDiscoveryResult> {
+  const dir = (p: string) => (p.startsWith("~/") ? join(d.home, p.slice(2)) : p);
+  const visitedPaths = new Set<string>();
+  const resolvedOutcomes = new Map<string, CoreCandidate | null>();
+  const found: CoreCandidate[] = [];
+  let configuredError: string | null = null;
+  const resolveReal = async (p: string) => {
+    try {
+      return d.realpath ? await d.realpath(p) : p;
+    } catch {
+      return p;
+    }
+  };
+  const inspectFile = async (p: string, source: CoreCandidateSource) => {
+    if (!isAbsolute(p) || visitedPaths.has(p)) return false;
+    visitedPaths.add(p);
+    const resolved = await resolveReal(p);
+    if (resolvedOutcomes.has(resolved)) {
+      const existing = resolvedOutcomes.get(resolved);
+      if (existing && p !== existing.path && !existing.aliases.includes(p))
+        existing.aliases.push(p);
+      return !!existing;
+    }
+    const raw = await d.version(p);
+    const match = typeof raw === "string" ? HC_VERSION_RE.exec(raw.trim()) : null;
+    if (!match) {
+      resolvedOutcomes.set(resolved, null);
+      return false;
+    }
+    const candidate: CoreCandidate = {
+      path: p,
+      resolvedPath: resolved,
+      version: match[1]!,
+      source,
+      origin: inferOrigin(p, resolved, source, d.home),
+      aliases: [],
+    };
+    resolvedOutcomes.set(resolved, candidate);
+    found.push(candidate);
+    return true;
+  };
+  const win = d.platform === "win32",
+    sep = win ? ";" : ":";
+  const usual = usualDirs(d);
+  const defaultNames = win ? ["herdr-core.exe", "hc.exe"] : ["herdr-core", "hc"];
+  const configuredAbsolute = Boolean(d.configured && isAbsolute(dir(d.configured)));
+  if (configuredAbsolute && d.configured) {
+    const p = dir(d.configured);
+    if (!(await inspectFile(p, "configured")))
+      configuredError = "Configured herdr-core path is missing or does not report an hc version";
+  }
+  const names =
+    d.configured && !configuredAbsolute
+      ? [d.configured, ...defaultNames.filter((n) => n !== d.configured)]
+      : defaultNames;
+  const scan = async (places: string[], source: CoreCandidateSource) => {
+    for (const place of places) {
+      if (!isAbsolute(place)) continue;
+      for (const name of names) {
+        const p = join(place, name);
+        const effSource =
+          d.configured && !configuredAbsolute && name === d.configured ? "configured" : source;
+        await inspectFile(p, effSource);
+      }
+    }
+  };
+  await scan(d.path.split(sep), "path");
+  await scan(usual, "usual");
+  if (!win) {
+    const login = (await d.loginPath()) ?? "";
+    if (login) await scan(login.split(sep), "login");
+  }
+  return { candidates: found, configuredError };
+}
+/** Both probe functions are injectable. Never run login shells or real binaries in fixture tests. */
+export async function selectBinary(d: Discovery): Promise<string> {
+  const dir = (p: string) => (p.startsWith("~/") ? join(d.home, p.slice(2)) : p);
+  const candidates = new Set<string>();
+  const tryFile = async (p: string) => {
+    if (!isAbsolute(p) || candidates.has(p)) return false;
+    candidates.add(p);
+    const v = await d.version(p);
+    return typeof v === "string" && HC_VERSION_RE.test(v.trim());
+  };
+  const win = d.platform === "win32",
+    sep = win ? ";" : ":";
+  const usual = usualDirs(d);
   if (d.configured && isAbsolute(dir(d.configured))) {
     const path = dir(d.configured);
     if (await tryFile(path)) return path;
@@ -74,7 +228,7 @@ export async function selectBinary(d: Discovery): Promise<string> {
     "herdr-core not found: install it independently or configure hcPath in the workbench",
   );
 }
-export async function discover(configured: string | undefined, signal: AbortSignal) {
+function liveDiscovery(configured: string | undefined, signal: AbortSignal): Discovery {
   const run = async (exe: string, args: string[]) => {
     const work = exec(exe, args, {
       encoding: "utf8",
@@ -87,7 +241,7 @@ export async function discover(configured: string | undefined, signal: AbortSign
     work.child.stdin?.end();
     return (await work).stdout;
   };
-  return selectBinary({
+  return {
     configured,
     home: homedir(),
     path: process.env.PATH ?? "",
@@ -99,6 +253,10 @@ export async function discover(configured: string | undefined, signal: AbortSign
         if ((await stat(p)).isFile()) return await run(p, ["--version"]);
       } catch {}
       return null;
+    },
+    async realpath(p) {
+      signal.throwIfAborted();
+      return realpath(p);
     },
     async loginPath() {
       signal.throwIfAborted();
@@ -113,7 +271,13 @@ export async function discover(configured: string | undefined, signal: AbortSign
         return null;
       }
     },
-  });
+  };
+}
+export async function discover(configured: string | undefined, signal: AbortSignal) {
+  return selectBinary(liveDiscovery(configured, signal));
+}
+export async function discoverCandidates(configured: string | undefined, signal: AbortSignal) {
+  return listBinaries(liveDiscovery(configured, signal));
 }
 export type SshHost = {
   alias: string;

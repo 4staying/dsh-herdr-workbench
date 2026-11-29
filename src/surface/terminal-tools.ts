@@ -311,3 +311,59 @@ export function selectionController(term: Terminal) {
     return false;
   };
 }
+
+function byteHex(n: number) {
+  return Math.max(0, Math.min(255, Math.round(n)))
+    .toString(16)
+    .padStart(2, "0");
+}
+
+/** Parse CSS #hex, rgb()/rgba(), or CSS Color 4 color(srgb ...) into #rrggbb. */
+export function hexOf(value: string | undefined, fallback: string): string {
+  const s = (value ?? "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(s))
+    return (
+      "#" +
+      [...s.slice(1)]
+        .map((c) => c + c)
+        .join("")
+        .toLowerCase()
+    );
+  const rgb =
+    /^rgba?\(\s*([\d.]+%?)[,\s]+([\d.]+%?)[,\s]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i.exec(s);
+  if (rgb) {
+    if (rgb[4] !== undefined && parseFloat(rgb[4]) === 0) return fallback;
+    return (
+      "#" +
+      [rgb[1]!, rgb[2]!, rgb[3]!]
+        .map((part) => (part.endsWith("%") ? (parseFloat(part) / 100) * 255 : parseFloat(part)))
+        .map(byteHex)
+        .join("")
+    );
+  }
+  const srgb =
+    /^color\(\s*srgb\s+([\d.eE+-]+%?)\s+([\d.eE+-]+%?)\s+([\d.eE+-]+%?)(?:\s*\/\s*([\d.]+%?))?\s*\)$/i.exec(
+      s,
+    );
+  if (srgb) {
+    if (srgb[4] !== undefined && parseFloat(srgb[4]) === 0) return fallback;
+    return (
+      "#" +
+      [srgb[1]!, srgb[2]!, srgb[3]!]
+        .map((part) =>
+          part.endsWith("%") ? (parseFloat(part) / 100) * 255 : parseFloat(part) * 255,
+        )
+        .map(byteHex)
+        .join("")
+    );
+  }
+  return fallback;
+}
+
+export function colorLuminance(hex: string): number {
+  const v = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  return 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
+}

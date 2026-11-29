@@ -1,6 +1,14 @@
 import { defaultKeys, parseKeys, type Keymap } from "./keymap.ts";
-import type { TerminalSettings } from "../surface/contracts.ts";
+import type { TerminalSettings, WorkbenchTheme } from "../surface/contracts.ts";
+export type { WorkbenchTheme };
+export const WORKBENCH_THEMES: readonly WorkbenchTheme[] = [
+  "soft-dark",
+  "warm-dark",
+  "paper-light",
+  "follow-dsh",
+];
 export interface Prefs extends TerminalSettings {
+  theme: WorkbenchTheme;
   zoom: number;
   alerts: boolean;
   sounds: boolean;
@@ -18,6 +26,11 @@ export function cleanPrefs(raw: unknown): Prefs {
     if (typeof value === "number" && Number.isFinite(value))
       (out as any)[key] = Math.min(max, Math.max(min, value));
   };
+  if (
+    typeof source.theme === "string" &&
+    (WORKBENCH_THEMES as readonly string[]).includes(source.theme)
+  )
+    out.theme = source.theme as WorkbenchTheme;
   num("zoom", 0.5, 3);
   num("fontSize", 7, 60);
   num("lineHeight", 1, 2);
@@ -45,13 +58,8 @@ export function cleanPrefs(raw: unknown): Prefs {
     }
   return out;
 }
-export interface Prefs extends TerminalSettings {
-  zoom: number;
-  alerts: boolean;
-  sounds: boolean;
-  keys: Keymap;
-}
 export const defaults = (): Prefs => ({
+  theme: "soft-dark",
   zoom: 1,
   alerts: false,
   sounds: true,

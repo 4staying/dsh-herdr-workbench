@@ -4,7 +4,7 @@ import { machineStateLabel, useT, type MessageKey } from "../i18n.ts";
 import { parseKeys, type Keymap } from "../model/keymap.ts";
 import { commandLabel } from "../model/labels.ts";
 import { paletteEntries, type PaletteEntry } from "../model/palette.ts";
-import type { Prefs } from "../model/prefs.ts";
+import { WORKBENCH_THEMES, type Prefs, type WorkbenchTheme } from "../model/prefs.ts";
 import { versionCompare } from "../model/version.ts";
 import type { Workspace } from "../model/workspace.ts";
 import { AgentLauncher } from "../surface/AgentList.tsx";
@@ -606,8 +606,58 @@ export function Settings({
     [err, E] = React.useState("");
   const change = (v: Partial<Prefs>) => set({ ...prefs, ...v });
 
+  const themeSwatches: Record<
+    WorkbenchTheme,
+    { bg: string; rail: string; fg: string; accent: string }
+  > = {
+    "soft-dark": { bg: "#181b21", rail: "#13161b", fg: "#e2e8f0", accent: "#7aa2f7" },
+    "warm-dark": { bg: "#1f1d1a", rail: "#191714", fg: "#ece4d4", accent: "#d8a657" },
+    "paper-light": { bg: "#eceae3", rail: "#e4e1d8", fg: "#1f2328", accent: "#3664c2" },
+    "follow-dsh": { bg: "#ececef", rail: "#e6e7eb", fg: "#1f2328", accent: "#4176e6" },
+  };
+
   const look = (
     <div className="hd-settings-pane">
+      <div className="hd-field">
+        <span>{t("workbenchTheme")}</span>
+        <div className="hd-theme-grid" role="radiogroup" aria-label={t("workbenchTheme")}>
+          {WORKBENCH_THEMES.map((id) => {
+            const swatch = themeSwatches[id];
+            const active = prefs.theme === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className="hd-theme-card"
+                data-active={active ? "true" : undefined}
+                onClick={() => change({ theme: id })}
+              >
+                <span
+                  className="hd-theme-preview"
+                  aria-hidden="true"
+                  style={{ background: swatch.bg }}
+                >
+                  <span className="hd-theme-preview-rail" style={{ background: swatch.rail }} />
+                  <span className="hd-theme-preview-body">
+                    <span className="hd-theme-preview-dot" style={{ background: swatch.accent }} />
+                    <span className="hd-theme-preview-line" style={{ background: swatch.fg }} />
+                    <span
+                      className="hd-theme-preview-line hd-short"
+                      style={{ background: swatch.fg }}
+                    />
+                  </span>
+                </span>
+                <span className="hd-theme-label">
+                  <strong>{t(`theme.${id}` as MessageKey)}</strong>
+                  <small>{t(`theme.${id}.desc` as MessageKey)}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <label className="hd-field">
         <span>{t("terminalFont")}</span>
         <input

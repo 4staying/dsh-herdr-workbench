@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, writeFile, unlink, rmdir, readFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -16,11 +16,40 @@ import {
 } from "./wire.ts";
 import { EventState, type Snapshot } from "./events.ts";
 import { agentProbe, launchArgv, winLaunch, winProbe, psWord } from "./launch.ts";
-import { discover, sshCandidates, versionCompare } from "./discovery.ts";
+import {
+  discover,
+  discoverCandidates,
+  shortenHome,
+  sshCandidates,
+  versionCompare,
+  type CandidateDiscoveryResult,
+  type CoreCandidate,
+} from "./discovery.ts";
 import { knownAgents, mergePrograms } from "./programs.ts";
 export type { Attachment, Fields, WireProcess, StreamItem } from "./wire.ts";
 export type { Snapshot } from "./events.ts";
+export type {
+  CandidateDiscoveryResult,
+  CoreCandidate,
+  CoreCandidateOrigin,
+  CoreCandidateSource,
+} from "./discovery.ts";
 export { CoreError } from "./wire.ts";
+
+export interface CoreCandidatesPayload {
+  candidates: Array<
+    CoreCandidate & {
+      displayPath: string;
+      resolvedDisplayPath: string | null;
+      selected: boolean;
+    }
+  >;
+  selectedPath: string | null;
+  session: string | null;
+  configuredPath: string | null;
+  configuredError: string | null;
+  hostname: string;
+}
 
 export interface HostOptions {
   /** Host configuration only; never accept the program path via a browser operation. */
@@ -32,6 +61,10 @@ export interface HostOptions {
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
   timeoutMs?: number;
   latestRelease?: (signal: AbortSignal) => Promise<{ version: string; generation: number }>;
+  discoverCandidates?: (
+    configured: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<CandidateDiscoveryResult>;
   sshHome?: string; // Host/test fixture only; not a Remote input.
   herdrHome?: string; // Where programs.json lives; Host/test fixture only.
 }
@@ -157,6 +190,10 @@ export class HerdrHost {
     this.options = options;
   }
   private binary?: Promise<string>;
+  private selectedBinary?: string;
+  private discoveredCandidates?: CoreCandidate[];
+  private configuredCandidateError: string | null = null;
+  private discoveredAt = 0;
   private born = new Map<string, number>();
   private diagnostics = new Map<string, Promise<string | null>>();
   private async decorate(frame: Snapshot, wire: Wire): Promise<Snapshot> {
@@ -207,10 +244,80 @@ export class HerdrHost {
   private repairCache = new Map<string, Fields>();
   private repairs = new Set<string>();
   private executable() {
+    if (this.selectedBinary) return Promise.resolve(this.selectedBinary);
+    if (this.discoveredCandidates?.length)
+      return (this.binary ??= Promise.resolve(this.discoveredCandidates[0]!.path));
     return (this.binary ??= discover(this.options.hcPath, this.shutdown.signal).catch((e) => {
       this.binary = undefined;
       throw e;
     }));
+  }
+  async coreCandidates(refresh = false): Promise<CoreCandidatesPayload> {
+    this.shutdown.signal.throwIfAborted();
+    const session = process.env.HC_SESSION?.trim() || null;
+    const configuredPath = this.options.hcPath ? shortenHome(this.options.hcPath) : null;
+    if (this.options.connect && !this.options.discoverCandidates) {
+      return {
+        candidates: [],
+        selectedPath: null,
+        session,
+        configuredPath,
+        configuredError: null,
+        hostname: hostname(),
+      };
+    }
+    const stale = !this.discoveredCandidates || Date.now() - this.discoveredAt > 15000;
+    if (refresh || stale) {
+      const result = await (this.options.discoverCandidates ?? discoverCandidates)(
+        this.options.hcPath,
+        this.shutdown.signal,
+      );
+      this.discoveredCandidates = result.candidates;
+      this.configuredCandidateError = result.configuredError;
+      this.discoveredAt = Date.now();
+      if (this.users === 0) {
+        if (this.selectedBinary && !result.candidates.some((c) => c.path === this.selectedBinary)) {
+          this.selectedBinary = undefined;
+          this.binary = undefined;
+        } else if (refresh && !this.selectedBinary) {
+          this.binary = undefined;
+        }
+      }
+    }
+    const list = this.discoveredCandidates ?? [];
+    const selectedPath =
+      this.selectedBinary && list.some((c) => c.path === this.selectedBinary)
+        ? this.selectedBinary
+        : (list[0]?.path ?? null);
+    return {
+      candidates: list.map((c) => ({
+        ...c,
+        displayPath: shortenHome(c.path),
+        resolvedDisplayPath: c.resolvedPath !== c.path ? shortenHome(c.resolvedPath) : null,
+        selected: c.path === selectedPath,
+      })),
+      selectedPath,
+      session,
+      configuredPath,
+      configuredError: this.configuredCandidateError,
+      hostname: hostname(),
+    };
+  }
+  async selectCore(path: string): Promise<CoreCandidatesPayload> {
+    this.shutdown.signal.throwIfAborted();
+    argument(path, 4096);
+    if (this.users > 0)
+      throw new Error("Disconnect from the active core before switching local binaries");
+    clearTimeout(this.idle);
+    this.current?.close();
+    this.current = undefined;
+    if (!this.discoveredCandidates) await this.coreCandidates(false);
+    const match = this.discoveredCandidates?.find((c) => c.path === path);
+    if (!match)
+      throw new Error("Requested binary is not among verified local herdr-core candidates");
+    this.selectedBinary = match.path;
+    this.binary = Promise.resolve(match.path);
+    return this.coreCandidates(false);
   }
   private async lease() {
     this.shutdown.signal.throwIfAborted();
@@ -815,6 +922,10 @@ export class HerdrHost {
     this.current?.close();
     this.current = undefined;
     this.binary = undefined;
+    this.selectedBinary = undefined;
+    this.discoveredCandidates = undefined;
+    this.configuredCandidateError = null;
+    this.discoveredAt = 0;
     this.knownMachines = [];
     this.born.clear();
     this.diagnostics.clear();

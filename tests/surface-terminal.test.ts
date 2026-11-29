@@ -4,6 +4,7 @@ import xterm from "@xterm/xterm";
 import searchPkg from "@xterm/addon-search";
 import type { Terminal } from "@xterm/xterm";
 import {
+  colorLuminance,
   quotePaths,
   terminalLinks,
   resolveAddress,
@@ -11,6 +12,7 @@ import {
   listenInput,
   searchView,
   externalUrl,
+  hexOf,
   selectionPoints,
 } from "../src/surface/terminal-tools.ts";
 import { oscClipboard, terminalClipboard } from "../src/surface/clipboard.ts";
@@ -228,4 +230,16 @@ test("terminal key priority supports platform find, passthrough and application 
   assert.equal(sendKey("ctrl-shift-left", true), "\x1b[1;6D");
   assert.equal(sendKey("alt-backspace", false), "\x1b\x7f");
   assert.throws(() => sendKey("ctrl-no-key", false));
+});
+
+test("hexOf parses #hex, rgb/rgba, and Chromium CSS Color 4 color(srgb ...) outputs accurately", () => {
+  assert.equal(hexOf("#abc", "#000000"), "#aabbcc");
+  assert.equal(hexOf("rgb(15, 17, 21)", "#000000"), "#0f1115");
+  assert.equal(hexOf("rgba(244, 241, 234, 0.9)", "#000000"), "#f4f1ea");
+  assert.equal(hexOf("color(srgb 0.967 0.967 0.968)", "#181b21"), "#f7f7f7");
+  assert.equal(hexOf("color(srgb 0.1 0.2 0.3 / 0.8)", "#000000"), "#1a334d");
+  assert.equal(hexOf("color(srgb 50% 0% 100%)", "#000000"), "#8000ff");
+  assert.equal(hexOf("transparent", "#181b21"), "#181b21");
+  assert.ok(colorLuminance("#f7f7f7") > 0.5);
+  assert.ok(colorLuminance("#181b21") < 0.1);
 });

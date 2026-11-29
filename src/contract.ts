@@ -117,6 +117,8 @@ export const schemas = {
     placed: z.array(terminal).max(20000).optional(),
   }),
   sshHosts: obj({}),
+  coreCandidates: obj({ refresh: z.boolean().optional() }),
+  selectCore: obj({ path: str }),
   coreStatus: obj({}),
   checkCoreUpdate: obj({}),
   machineRepair: obj({ machine }),

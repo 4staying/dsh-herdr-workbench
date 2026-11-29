@@ -4,7 +4,13 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fixture, hello, ok } from "./host-fixture.ts";
-import { selectBinary, sshCandidates, versionCompare } from "../src/host/discovery.ts";
+import {
+  listBinaries,
+  selectBinary,
+  shortenHome,
+  sshCandidates,
+  versionCompare,
+} from "../src/host/discovery.ts";
 import { launchArgv, winLaunch } from "../src/host/launch.ts";
 
 const fail = () => assert.fail("unexpected hc connect RPC");
@@ -516,4 +522,82 @@ test("base-36 terminal addresses, Unicode/spaced machine names, ssh:// targets, 
   for (const bad of ["", "-t1", "a/b/t1", "fixture/-t1", "fixture/t1!", "fixture/t1\n"]) {
     await assert.rejects(async () => host.getTerminal(bad), /Invalid terminal address/);
   }
+});
+test("listBinaries deduplicates symlinks, infers origins, reports broken configured path and host enforces verified selection", async (t) => {
+  const realMap: Record<string, string> = {
+    "/fixture/home/.local/bin/herdr-core":
+      "/fixture/home/.local/share/herdr-core/current/Contents/MacOS/herdr-core",
+    "/fixture/home/.local/bin/hc":
+      "/fixture/home/.local/share/herdr-core/current/Contents/MacOS/herdr-core",
+    "/opt/homebrew/bin/hc": "/opt/homebrew/Cellar/herdr-core/0.1.21/bin/herdr-core",
+  };
+  const versions: Record<string, string> = {
+    "/fixture/home/.local/bin/herdr-core": "hc 0.1.22\n",
+    "/fixture/home/.local/bin/hc": "hc 0.1.22\n",
+    "/fixture/home/.local/share/herdr-core/current/Contents/MacOS/herdr-core": "hc 0.1.22\n",
+    "/opt/homebrew/bin/hc": "hc 0.1.21\n",
+    "/fixture/bin/hc": "unrelated window manager",
+    "/login/bin/herdr-core": "hc 0.1.23-rc.1\n",
+  };
+  const probes: string[] = [];
+  const listed = await listBinaries({
+    home: "/fixture/home",
+    path: "/fixture/bin",
+    platform: "darwin",
+    configured: "~/missing/hc",
+    async realpath(p) {
+      return realMap[p] ?? p;
+    },
+    async version(p) {
+      probes.push(p);
+      return versions[p] ?? null;
+    },
+    async loginPath() {
+      return "/login/bin";
+    },
+  });
+  assert.match(listed.configuredError ?? "", /Configured herdr-core path/);
+  assert.deepEqual(
+    listed.candidates.map((c) => [c.path, c.version, c.origin, c.source, c.aliases]),
+    [
+      [
+        "/fixture/home/.local/bin/herdr-core",
+        "0.1.22",
+        "app-bundle",
+        "usual",
+        [
+          "/fixture/home/.local/bin/hc",
+          "/fixture/home/.local/share/herdr-core/current/Contents/MacOS/herdr-core",
+        ],
+      ],
+      ["/opt/homebrew/bin/hc", "0.1.21", "homebrew", "usual", []],
+      ["/login/bin/herdr-core", "0.1.23-rc.1", "custom", "login", []],
+    ],
+  );
+  // Deduplicated symlink targets are probed only once.
+  assert.equal(probes.includes("/fixture/home/.local/bin/hc"), false);
+  assert.equal(
+    probes.includes("/fixture/home/.local/share/herdr-core/current/Contents/MacOS/herdr-core"),
+    false,
+  );
+  assert.equal(shortenHome("/fixture/home/.local/bin/hc", "/fixture/home"), "~/.local/bin/hc");
+  assert.equal(shortenHome("/opt/homebrew/bin/hc", "/fixture/home"), "/opt/homebrew/bin/hc");
+
+  const { host } = fixture((r, p) => p.reply(r.id, {}), {
+    discoverCandidates: async () => listed,
+  });
+  t.after(() => host.dispose());
+  const first = await host.coreCandidates();
+  assert.equal(first.candidates.length, 3);
+  assert.equal(first.selectedPath, "/fixture/home/.local/bin/herdr-core");
+  assert.equal(first.candidates[0].selected, true);
+  assert.equal(first.candidates[1].selected, false);
+  const switched = await host.selectCore("/opt/homebrew/bin/hc");
+  assert.equal(switched.selectedPath, "/opt/homebrew/bin/hc");
+  assert.equal(switched.candidates[1].selected, true);
+  // Arbitrary browser-supplied paths outside the host-verified candidate list must be rejected.
+  await assert.rejects(
+    host.selectCore("/bin/sh"),
+    /not among verified local herdr-core candidates/,
+  );
 });

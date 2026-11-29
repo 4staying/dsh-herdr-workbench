@@ -1,110 +1,112 @@
-# Herdr 工作台 for DeepSeek Harness
+English | [简体中文](README.zh-CN.md)
 
-在 **DeepSeek Harness (DSH)** 中直接接回并管理你机器上正在运行的 **Herdr** 终端与编码 Agent。
+# Herdr Workbench for DeepSeek Harness
 
-无需额外打开独立桌面端，也无需新建终端服务器——在 DSH 左侧栏打开 **Herdr 工作台**，即可一站式组织多机空间（Space）、标签页（Tab）、自由分屏（Pane），并实时跟进所有编码 Agent 的运行进度。
+Reattach and manage your running **Herdr** terminals and coding agents directly inside **DeepSeek Harness (DSH)**.
 
----
-
-## 主要功能
-
-- **无损接回已有终端**：直接连接本机与远端已有的 `herdr-core`，随时离开或重新打开工作台，正在运行的任务持续在线不中断。
-- **多机空间与自由分屏**：按机器分组管理 Space 与 Tab，支持拖拽窗格标题快速交换位置或上下左右分屏，并与其他 Herdr 客户端实时同步布局。
-- **编码 Agent 统一追踪**：自动聚合本机及远端所有 Agent 的运行状态（`工作中` / `需要你` / `已完成` / `空闲`）与父子层级，支持置顶、已读同步、临时预览（Peek）与快速跳转。
-- **完整终端体验**：支持全屏 TUI、历史搜索、选区复制、文件与图片直接粘贴到本机或远端终端、点击路径/终端地址跳转、中文输入法以及 Kitty 图形与增强键盘协议。
-- **原生设计融合与多端适配**：完全遵循 DeepSeek Harness 原生亮/暗主题与视觉语言；侧栏支持 **展开 / 精简图标栏 / 全屏隐藏** 三态切换与拖拽调宽，窄窗口及移动端自动切换抽屉布局，保证终端清晰可读。
-- **多机管理**：内置机器列表、新增、重命名、移除、登录指引与核心版本检查，全部由官方 `hc` 工具驱动。
+No separate desktop app or new terminal server is needed—open **Herdr workbench** from the DSH sidebar to organize multi-machine Spaces, Tabs, and free-form split Panes while tracking all of your coding agents in real time.
 
 ---
 
-## 快速开始
+## Key Features
 
-### 使用前提
-
-- 已安装 **DeepSeek Harness Desktop**（`0.2.2-rc.5`）
-- 本机已安装兼容的 Herdr 客户端 `hc`（generation 1，版本 ≥ `0.1.11`）及运行中的 `herdr-core`
-
-### 安装插件
-
-1. 在 DeepSeek Harness 左侧栏打开 **插件 → 添加插件 → 安装第三方插件**。
-2. 选择本插件的 `bundle/` 目录（或填写对应的包地址）完成安装。
-3. 安装完成后，左侧栏会出现 **Herdr 工作台** 图标。
-
-### 开始连接
-
-1. 点击左侧栏 **Herdr 工作台** 打开页面（首次打开不会主动连接任何机器）。
-2. 点击 **连接现有 core**，工作台会接回当前 `herdr-core` 中的全部机器、空间与终端。
+- **Lossless Reattachment to Existing Terminals**: Connect directly to your local and remote `herdr-core` instances. Leave or reopen the workbench at any time while running tasks stay online uninterrupted.
+- **Multi-Machine Spaces & Flexible Splits**: Organize Spaces and Tabs by machine, drag pane titles to swap positions or split in any direction, and sync layouts in real time with other Herdr clients.
+- **Unified Coding Agent Tracking**: Automatically aggregates agent statuses (`Working` / `Needs you` / `Done` / `Idle`) and parent-child hierarchies across local and remote machines, with pinning, read-state sync, temporary **Peek** previews, and quick jump.
+- **Full Terminal Experience**: Supports full-screen TUI apps, scrollback search, selection copy, pasting files and images directly into local or remote terminals, clickable file paths/terminal links, CJK IME input, and Kitty graphics & enhanced keyboard protocols.
+- **Native Design & Responsive Layout**: Follows DeepSeek Harness light/dark themes and visual tokens. The sidebar supports **Expanded / 48px Icon Rail / Hidden** modes and drag-to-resize, automatically switching to a drawer on narrow viewports.
+- **Machine Management**: Built-in machine list, add/rename/remove, login guidance, and core version checks—all powered by the official `hc` CLI.
 
 ---
 
-## 日常使用指南
+## Quick Start
 
-### 1. 空间、标签页与分屏
+### Prerequisites
 
-- **新建空间**：点击「空间」旁的 `+`，选择机器、工作目录，并以 Shell 或已安装的编码 Agent 启动。
-- **新建标签页与分屏**：新 Tab 与新分屏默认继承当前焦点终端的工作目录；拖动窗格标题栏到目标窗格边缘即可分屏，拖到中心即可交换位置。
-- **灵活掌控视野**：
-  - 点击顶栏左侧侧栏图标可切换 **隐藏侧栏（全宽终端）**；
-  - 拖动侧栏右边界可自由调整宽度，拉窄即可自动收起为 **48px 精简图标栏**；
-  - 点击窗格工具栏或使用快捷键可放大当前终端或打开命令面板（`⌘K` / `Ctrl+K`）。
+- **DeepSeek Harness Desktop** (`0.2.2-rc.5`) installed
+- Compatible Herdr CLI `hc` (generation 1, version ≥ `0.1.11`) and a running `herdr-core`
 
-### 2. 跟进编码 Agent
+### Installing the Plugin
 
-- **状态指示**：侧栏实时展示 Agent 的 `需要你`、`工作中`、`已完成` 与 `空闲` 状态，支持按「优先」或「空间」分组查看与搜索过滤。
-- **Peek / Keep / Park**：
-  - **Peek（临时预览）**：快速浮窗查看并回复某个 Agent，关闭浮窗不影响主布局；
-  - **Keep（固定）**：将游离运行中的终端固定到当前布局；
-  - **Park（移出布局）**：仅从当前分屏移走，**不会终止后台进程**。
+1. Open **Plugins → Add Plugin → Install Third-Party Plugin** in the DeepSeek Harness sidebar.
+2. Select this project's `bundle/` directory (or provide the package path/URL) to install.
+3. Once installed, the **Herdr workbench** icon appears in the sidebar.
 
-### 3. 自定义启动程序与快捷键
+### Connecting
 
-- 启动菜单会自动读取 `~/.config/herdr-app/programs.json`（或环境变量 `HERDR_APP_HOME` 指定目录），支持自定义常用 Agent 启动项。
-- 点击右上角设置图标可调整终端字体、字号、行高、滚动速度、通知提醒与键盘快捷键。
+1. Click **Herdr workbench** in the sidebar (opening it for the first time does not automatically connect to any machine).
+2. Click **Connect to core** to reattach all machines, Spaces, and terminals from your existing `herdr-core`.
 
 ---
 
-## 断开与关闭的区别（安全说明）
+## Daily Usage
 
-Herdr 工作台严格区分「查看」与「终止」，确保你的长任务安全可控：
+### 1. Spaces, Tabs, and Split Panes
 
-| 你的操作                           | 实际效果                                                                |
-| ---------------------------------- | ----------------------------------------------------------------------- |
-| **离开页面 / 退出 DSH / 点击断开** | 仅释放本次界面连接，**所有本机与远端终端继续正常运行**                  |
-| **停用或卸载插件**                 | 仅关闭插件连接与界面，**不会终止任何终端或停止 `herdr-core`**           |
-| **关闭 Peek 或执行 Park**          | 仅收起浮窗或从当前分屏移走，**不杀进程**                                |
-| **关闭 Pane / Tab / Space**        | 明确向 core 请求终止对应终端并更新布局（关闭最后一个 Tab 时会弹出确认） |
+- **New Space**: Click `+` next to Spaces, choose a machine and working directory, and start with a Shell or an installed coding agent.
+- **New Tabs & Splits**: New Tabs and splits inherit the focused terminal's working directory by default. Drag a pane's title bar to an edge of another pane to split, or to its center to swap.
+- **Viewport Controls**:
+  - Click the sidebar toggle in the top bar to **hide the sidebar (full-width terminal)**;
+  - Drag the sidebar's right border to resize it, or narrow it to collapse into the **48px icon rail**;
+  - Use the pane toolbar or keyboard shortcuts to zoom the active pane or open the command palette (`⌘K` / `Ctrl+K`).
+
+### 2. Following Coding Agents
+
+- **Status Indicators**: The sidebar displays `Needs you`, `Working`, `Done`, and `Idle` states in real time, with **Priority** or **Space** grouping and search filtering.
+- **Peek / Keep / Park**:
+  - **Peek**: Open a temporary floating view to inspect and reply to an agent without altering your main layout;
+  - **Keep**: Pin an unattached running terminal into the current layout;
+  - **Park**: Remove a pane from the current layout **without terminating the background process**.
+
+### 3. Custom Launchers & Keybindings
+
+- The launch menu reads `~/.config/herdr-app/programs.json` (or the directory specified by `HERDR_APP_HOME`) so you can add or override agent launchers.
+- Click the settings icon in the top-right corner to configure terminal font, size, line height, scroll speed, notifications, and keybindings.
 
 ---
 
-## 命令行脚本控制（可选）
+## Disconnecting vs. Closing (Safety Semantics)
 
-安装插件后，可使用随包提供的 `herdr-workbench` 命令在脚本中操作已打开的工作台：
+Herdr Workbench strictly separates **viewing** from **terminating** so long-running tasks stay safe:
+
+| Action                                       | Effect                                                                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Leave page / Quit DSH / Click Disconnect** | Releases only this UI session; **all local and remote terminals keep running**                                                          |
+| **Disable or uninstall the plugin**          | Closes only the plugin connection and UI; **does not stop any terminal or `herdr-core`**                                                |
+| **Close Peek or run Park**                   | Closes the floating preview or removes the pane from layout; **does not kill processes**                                                |
+| **Close Pane / Tab / Space**                 | Explicitly asks `herdr-core` to terminate the affected terminals and updates the layout (closing the last Tab prompts for confirmation) |
+
+---
+
+## CLI Scripting (Optional)
+
+After installing the plugin, you can control open workbench screens from scripts using the bundled `herdr-workbench` CLI:
 
 ```sh
-# 列出当前打开的工作台屏幕
+# List currently open workbench screens
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT screens
 
-# 查看状态、新建标签页或分屏
+# Inspect status, create a tab, or split a pane
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> status
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> do tab.new --name Review
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> do pane.split:right
 ```
 
-> 令牌仅通过 `HERDR_DSH_TOKEN` 环境变量或 `--token-stdin` 显式传入，不会读取浏览器存储或系统密钥环。更多细节见 [bundle/README.md](bundle/README.md)。
+> Tokens are passed explicitly via `HERDR_DSH_TOKEN` or `--token-stdin`; the CLI never reads browser storage or the system keychain. See [bundle/README.md](bundle/README.md) for details.
 
 ---
 
-## 常见问题
+## FAQ
 
-**Q：打开工作台后为什么没有自动连接？**  
-A：为了避免在你尚未确认环境时触碰远端机器，首次打开工作台仅展示欢迎页，需手动点击 **连接现有 core**；建立连接后，同一标签页再次切回会自动接回。
+**Q: Why doesn't the workbench connect automatically when opened?**  
+A: To avoid touching remote machines before you confirm your environment, the first open shows a welcome screen and waits for you to click **Connect to core**. Once connected, returning to the same tab will reattach automatically.
 
-**Q：为什么没有文件树（Files）、Git 面板或换肤？**  
-A：工作台聚焦终端与 Agent 编排本身（文件浏览与主题风格由 DeepSeek Harness 宿主统一承载），同时仍完整支持直接将文件或图片粘贴到终端中，以及在终端内正常运行 Git。
+**Q: Why are there no Files tree, Git panel, or custom themes?**  
+A: The workbench focuses on terminal and agent orchestration (file browsing and theming are handled by the DeepSeek Harness host), while still supporting pasting files/images directly into terminals and running Git inside them.
 
-**Q：卸载或升级插件前需要注意什么？**  
-A：在 DeepSeek Harness「插件」页面即可直接停用或卸载，不会影响正在运行的 `herdr-core` 任务；若你正在本地开发并重新构建了后端代码，先重启一次 DSH 再执行卸载或启用体验最顺畅。
+**Q: Anything to keep in mind before disabling or upgrading the plugin?**  
+A: You can disable or uninstall it directly from the DeepSeek Harness Plugins page without affecting running `herdr-core` tasks. If you are developing locally and rebuilt the host bundle, restarting DSH once before uninstalling or reloading gives the cleanest lifecycle transition.
 
 ---
 
-> 开发者构建、测试规范与架构约定请参阅 [AGENTS.md](AGENTS.md) 与 [docs/PLAN.md](docs/PLAN.md)。
+> For build, test, and architecture conventions, see [AGENTS.md](AGENTS.md) and [docs/PLAN.md](docs/PLAN.md).

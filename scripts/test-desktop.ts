@@ -85,6 +85,32 @@ if (!process.versions.electron) {
     let closeOutput = () => {};
     host.herdrWorkbench.core = {
       dispose() {},
+      async coreCandidates() {
+        return {
+          candidates: [
+            {
+              path: "/fixture/bin/hc",
+              resolvedPath: "/fixture/bin/hc",
+              displayPath: "/fixture/bin/hc",
+              resolvedDisplayPath: null,
+              version: "0.1.22",
+              source: "path",
+              origin: "custom",
+              aliases: [],
+              selected: true,
+            },
+          ],
+          selectedPath: "/fixture/bin/hc",
+          session: null,
+          configuredPath: null,
+          configuredError: null,
+          hostname: "fixture-host",
+        };
+      },
+      async selectCore(path: string) {
+        assert.equal(path, "/fixture/bin/hc");
+        return host.herdrWorkbench.core.coreCandidates();
+      },
       async attach(request: any) {
         assert.equal(request.terminal, "fixture/t1");
         let stop!: () => void;
@@ -181,6 +207,10 @@ if (!process.versions.electron) {
     const unmountRemote = await client.remote.$mount(TYPERT_REMOTE);
     const api = client.remote.herdrWorkbench;
     assert.deepEqual(await api.screens({}), { ok: true, value: [] });
+    const cand = await api.coreCandidates({});
+    assert.equal(cand.ok, true);
+    assert.equal(cand.value.selectedPath, "/fixture/bin/hc");
+    assert.equal((await api.selectCore({ path: "/fixture/bin/hc" })).ok, true);
     const invalid = await api.execute({ id: "not-a-uuid", command: "status", args: {} });
     assert.equal(invalid.ok, false);
     assert.match(invalid.error.code, /invalid/);
