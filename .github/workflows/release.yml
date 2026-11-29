@@ -24,9 +24,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
-
       - name: Sync bundle version from release tag (if semver)
         if: github.event_name == 'release'
         env:
@@ -40,6 +37,9 @@ jobs:
 
       - name: Build plugin bundle
         run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
 
       - name: Run offline tests & syntax check
         run: |
