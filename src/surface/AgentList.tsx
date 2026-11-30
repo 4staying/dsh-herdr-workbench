@@ -96,19 +96,23 @@ export function useAgentActivity({
       new Set(viewed),
       Date.now(),
     );
-    if (
-      next.size !== prior.current.size ||
-      [...next].some(([id, t]) => {
+    let changed = next.size !== prior.current.size;
+    if (!changed) {
+      for (const [id, t] of next) {
         const p = prior.current.get(id);
-        return (
+        if (
           !p ||
           p.word !== t.word ||
           p.seen !== t.seen ||
           p.marked !== t.marked ||
           p.changed !== t.changed
-        );
-      })
-    ) {
+        ) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
       prior.current = next;
       setTracked(next);
     }
@@ -209,13 +213,22 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
     () => (query ? backgroundTerminals(terminals, tracked, query) : baseBackground),
     [terminals, tracked, query, baseBackground],
   );
-  const order = React.useMemo(
-    () => JSON.stringify(baseGroups.flatMap((g) => g.roots.map((r) => r.term.address))),
+  const byAddress = React.useMemo(() => {
+    const map = new Map<string, SurfaceTerminal>();
+    for (const term of terminals) map.set(term.address, term);
+    return map;
+  }, [terminals]);
+  const prevOrder = React.useRef<string[]>([]);
+  const orderList = React.useMemo(
+    () => baseGroups.flatMap((g) => g.roots.map((r) => r.term.address)),
     [baseGroups],
   );
   React.useEffect(() => {
-    latest.current.onOrder?.(JSON.parse(order) as string[]);
-  }, [order]);
+    const prev = prevOrder.current;
+    if (prev.length === orderList.length && prev.every((v, i) => v === orderList[i])) return;
+    prevOrder.current = orderList;
+    latest.current.onOrder?.(orderList);
+  }, [orderList]);
   const toggle = (id: string) =>
     setFolded((s) => {
       const n = new Set(s);
@@ -338,10 +351,9 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
             {term.parent && (
               <button
                 onClick={() =>
-                  action(
-                    terminals.find((p) => p.address === term.parent)?.pane ? "focus" : "peek",
-                    { address: term.parent! },
-                  )
+                  action(byAddress.get(term.parent!)?.pane ? "focus" : "peek", {
+                    address: term.parent!,
+                  })
                 }
               >
                 {t("openParentAgent")}

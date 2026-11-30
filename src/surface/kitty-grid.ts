@@ -5,11 +5,15 @@ import type { IBuffer, Terminal } from "@xterm/xterm";
  * all colors/styles. Do not patch a global prototype or change the glyph. */
 export function retainKittyPlacementColors(term: Terminal) {
   return term.parser.registerCsiHandler({ final: "m" }, (params) => {
-    if (params.some((p) => p === 58 || (Array.isArray(p) && p[0] === 58))) {
-      const core = (
-        term as unknown as { _core: { _inputHandler: { getAttrData(): { bg: number } } } }
-      )._core;
-      core._inputHandler.getAttrData().bg |= 0x10000000;
+    for (let i = 0; i < params.length; i++) {
+      const p = params[i];
+      if (p === 58 || (Array.isArray(p) && p[0] === 58)) {
+        const core = (
+          term as unknown as { _core: { _inputHandler: { getAttrData(): { bg: number } } } }
+        )._core;
+        core._inputHandler.getAttrData().bg |= 0x10000000;
+        break;
+      }
     }
     return false;
   });

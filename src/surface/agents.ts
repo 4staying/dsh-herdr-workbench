@@ -47,6 +47,9 @@ export interface Tracked {
   marked?: number;
   changed: number;
 }
+const isBlockedWord = (w?: string | null) => w === "blocked" || w === "error";
+const isBusyWord = (w?: string | null) => isBlockedWord(w) || w === "working";
+
 export function advanceAgents(
   previous: ReadonlyMap<string, Tracked>,
   records: readonly SurfaceTerminal[],
@@ -61,16 +64,14 @@ export function advanceAgents(
     const prior = previous.get(t.address),
       word = t.status || null,
       visible = looking.has(t.address);
-    const blocked = (w?: string | null) => w === "blocked" || w === "error";
-    const busy = (w?: string | null) => blocked(w) || w === "working";
     const change = prior?.word !== word;
     let seen = prior?.seen ?? true;
-    if (visible || busy(word)) seen = true;
-    else if (change && word && busy(prior?.word)) seen = false;
+    if (visible || isBusyWord(word)) seen = true;
+    else if (change && word && isBusyWord(prior?.word)) seen = false;
     if ((prior || previous.size) && t.pane && !t.parent && change && word) {
-      if (blocked(word) && !blocked(prior?.word))
+      if (isBlockedWord(word) && !isBlockedWord(prior?.word))
         notices.push({ address: t.address, kind: "blocked", toast: !visible });
-      else if (!visible && busy(prior?.word) && !busy(word))
+      else if (!visible && isBusyWord(prior?.word) && !isBusyWord(word))
         notices.push({ address: t.address, kind: "done", toast: true });
     }
     let marked = visible ? prior?.marked : undefined;
@@ -174,12 +175,14 @@ export function agentGroups(
         (b.term.seq ?? 0) - (a.term.seq ?? 0),
     );
   const groups = new Map<string, AgentGroup>();
-  for (const root of [
-    ...top.filter((n) => n.term.labels?.["herdr.pinned"]),
-    ...top.filter((n) => !n.term.labels?.["herdr.pinned"]),
-  ]) {
-    const t = root.term,
-      pinned = !!t.labels?.["herdr.pinned"];
+  const pinnedRoots: AgentRoot[] = [];
+  const regularRoots: AgentRoot[] = [];
+  for (const n of top) {
+    if (n.term.labels?.["herdr.pinned"]) pinnedRoots.push(n);
+    else regularRoots.push(n);
+  }
+  const addGroupRoot = (root: AgentRoot, pinned: boolean) => {
+    const t = root.term;
     const label = pinned
       ? "Pinned"
       : sort === "priority"
@@ -190,10 +193,15 @@ export function agentGroups(
       : sort === "priority"
         ? `priority:${root.urgency}`
         : `space:${t.address.includes("/") ? t.address.split("/")[0] : ""}:${t.space ?? t.spaceName ?? ""}`;
-    const group = groups.get(id) ?? { id, label, roots: [] as AgentRoot[] };
+    let group = groups.get(id);
+    if (!group) {
+      group = { id, label, roots: [] };
+      groups.set(id, group);
+    }
     group.roots.push(root);
-    groups.set(id, group);
-  }
+  };
+  for (const root of pinnedRoots) addGroupRoot(root, true);
+  for (const root of regularRoots) addGroupRoot(root, false);
   return [...groups.values()];
 }
 /**

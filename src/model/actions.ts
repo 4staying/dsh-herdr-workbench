@@ -2,6 +2,7 @@ import { Workspace, where } from "./workspace.ts";
 import {
   paneForTerminal,
   paneById,
+  panes,
   qualify,
   nearestPane,
   dividerFor,
@@ -81,8 +82,10 @@ export async function act(
     return x as string;
   };
   const view = (x: any) => {
-    w.select(m);
-    w.view(x, m);
+    w.batch(() => {
+      w.select(m);
+      w.view(x, m);
+    });
   };
   const focus = (address: string, peek = false) => {
     if (!w.terms.some((t) => t.address === address))
@@ -90,9 +93,12 @@ export async function act(
     const [machine, local] = where(address);
     const pane = paneForTerminal(w.doc(machine), local);
     if (!peek && pane) {
-      w.select(machine);
-      w.view({ type: "terminal.peek", terminal: null });
-      w.view({ type: "pane.focus", pane: pane.id });
+      w.batch(() => {
+        w.select(machine);
+        if (w.screen(machine).peek !== null)
+          w.view({ type: "terminal.peek", terminal: null }, machine);
+        w.view({ type: "pane.focus", pane: pane.id }, machine);
+      });
       return;
     }
     w.view({ type: "terminal.peek", terminal: address });
@@ -105,8 +111,10 @@ export async function act(
     const idx = list.findIndex((x) => x.machine === m && x.id === v.active),
       x = a.index !== undefined ? list[a.index - 1] : list[(idx + by + list.length) % list.length];
     if (!x) throw Error("Space index out of range");
-    w.select(x.machine);
-    w.view({ type: "space.select", id: x.id });
+    w.batch(() => {
+      w.select(x.machine);
+      w.view({ type: "space.select", id: x.id }, x.machine);
+    });
   };
   const geom = (swap: boolean) => {
     if (!["left", "right", "up", "down"].includes(a.direction))
@@ -117,19 +125,10 @@ export async function act(
     const rects = !measured.has(paneId) && t ? modelRects(t) : measured;
     const r = rects.get(paneId);
     if (!r || !t) throw Error("Pane is not visible");
-    const others = [...rects].filter(
-      ([id]) =>
-        id !== paneId &&
-        w.doc(m).spaces.some((s) =>
-          s.tabs.some((t) => {
-            try {
-              return paneById(d, id).tab === t;
-            } catch {
-              return false;
-            }
-          }),
-        ),
-    );
+    const validPanes = new Set<string>();
+    for (const sp of d.spaces)
+      for (const tb of sp.tabs) for (const pn of panes(tb.root)) validPanes.add(pn.id);
+    const others = [...rects].filter(([id]) => id !== paneId && validPanes.has(id));
     const next = nearestPane(r, a.direction, others, swap ? [] : (v.tabs[t.id]?.before ?? []));
     if (!next) throw Error("No neighbour in that direction");
     return next;

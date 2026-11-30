@@ -26,9 +26,12 @@ export function Picker({ items }: { items: PickItem[] }) {
         items.findIndex((x) => x.active),
       ),
     );
-  const rows = items.filter((x) =>
-    (x.label + " " + (x.hint ?? "")).toLowerCase().includes(q.toLowerCase()),
-  );
+  const rows = React.useMemo(() => {
+    const needle = q.toLowerCase();
+    return needle
+      ? items.filter((x) => (x.label + " " + (x.hint ?? "")).toLowerCase().includes(needle))
+      : items;
+  }, [items, q]);
   const sel = Math.min(i, Math.max(0, rows.length - 1));
   const list = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
@@ -294,17 +297,21 @@ const HELP_HIDDEN_COMMANDS = new Set([
 export function KeyHelp({ keys }: { keys: Keymap }) {
   const t = useT();
   const [q, Q] = React.useState("");
-  const sections = helpRows(keys, q)
-    .map((section) => ({
-      ...section,
-      rows: section.rows.filter(
-        (row) =>
-          !HELP_HIDDEN_COMMANDS.has(row.command) &&
-          !(row.command === "mod.open" && row.payload !== "picker") &&
-          !DSH_RESERVED_STROKES.has(row.stroke.toLowerCase()),
-      ),
-    }))
-    .filter((section) => section.rows.length > 0);
+  const sections = React.useMemo(
+    () =>
+      helpRows(keys, q)
+        .map((section) => ({
+          ...section,
+          rows: section.rows.filter(
+            (row) =>
+              !HELP_HIDDEN_COMMANDS.has(row.command) &&
+              !(row.command === "mod.open" && row.payload !== "picker") &&
+              !DSH_RESERVED_STROKES.has(row.stroke.toLowerCase()),
+          ),
+        }))
+        .filter((section) => section.rows.length > 0),
+    [keys, q],
+  );
   return (
     <div className="hd-stack">
       <div className="hd-search-box hd-search-lg">

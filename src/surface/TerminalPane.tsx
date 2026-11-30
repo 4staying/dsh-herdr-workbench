@@ -13,6 +13,7 @@ import type {
   WorkbenchTheme,
 } from "./contracts";
 import { Attachment } from "./attachment";
+import { HiddenWriteCoalescer } from "./coalescer";
 import {
   colorLuminance,
   externalUrl,
@@ -177,11 +178,15 @@ function displayOf(term: Terminal): SurfaceDisplay | undefined {
   const rect = screen.getBoundingClientRect();
   if (rect.width < term.cols || rect.height < term.rows) return;
   const ratio = window.devicePixelRatio || 1,
-    theme = term.options.theme ?? {},
-    style = getComputedStyle(screen),
-    back = getComputedStyle(el);
-  const fg = colour(theme.foreground, colour(style.color, "#e1e5eb")),
-    bg = colour(theme.background, colour(back.backgroundColor, "#101318"));
+    theme = term.options.theme ?? {};
+  const fg =
+    typeof theme.foreground === "string"
+      ? hexOf(theme.foreground, "#e1e5eb")
+      : colour(getComputedStyle(screen).color, "#e1e5eb");
+  const bg =
+    typeof theme.background === "string"
+      ? hexOf(theme.background, "#101318")
+      : colour(getComputedStyle(el).backgroundColor, "#101318");
   return {
     fg,
     bg,
@@ -190,6 +195,50 @@ function displayOf(term: Terminal): SurfaceDisplay | undefined {
       Math.max(1, Math.round((rect.width / term.cols) * ratio)),
       Math.max(1, Math.round((rect.height / term.rows) * ratio)),
     ],
+  };
+}
+// Shared DSH theme observer: only active while at least one "follow-dsh" pane is mounted.
+const themeListeners = new Set<() => void>();
+let sharedThemeObserver: MutationObserver | undefined;
+let sharedMediaQuery: MediaQueryList | undefined;
+let themeNotifyFrame = 0;
+function notifyThemeListeners() {
+  if (themeNotifyFrame) return;
+  themeNotifyFrame = requestAnimationFrame(() => {
+    themeNotifyFrame = 0;
+    for (const fn of themeListeners) fn();
+  });
+}
+function subscribeThemeChange(fn: () => void): () => void {
+  themeListeners.add(fn);
+  if (themeListeners.size === 1 && typeof document !== "undefined") {
+    sharedThemeObserver = new MutationObserver(notifyThemeListeners);
+    const attrFilter = ["class", "style", "data-theme", "data-appearance", "data-ds-dark-theme"];
+    sharedThemeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: attrFilter,
+    });
+    if (document.body) {
+      sharedThemeObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: attrFilter,
+      });
+    }
+    sharedMediaQuery = matchMedia("(prefers-color-scheme: dark)");
+    sharedMediaQuery.addEventListener?.("change", notifyThemeListeners);
+  }
+  return () => {
+    themeListeners.delete(fn);
+    if (themeListeners.size === 0) {
+      if (themeNotifyFrame) {
+        cancelAnimationFrame(themeNotifyFrame);
+        themeNotifyFrame = 0;
+      }
+      sharedThemeObserver?.disconnect();
+      sharedThemeObserver = undefined;
+      sharedMediaQuery?.removeEventListener?.("change", notifyThemeListeners);
+      sharedMediaQuery = undefined;
+    }
   };
 }
 // Chromium 123+ enables `text-spacing-trim: normal` by default, which collapses
@@ -209,6 +258,13 @@ function charWidth(fontWeight: number, fontSize: number, fontFamily: string) {
   if (!g) return 0;
   g.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
   return g.measureText("W").width;
+}
+
+function letterSpacingOf(o: ReturnType<typeof appearance>, cellWidth?: number) {
+  const factor = finite(cellWidth, 1, 0.8, 2);
+  if (factor === 1) return 0;
+  const char = charWidth(o.fontWeight, o.fontSize, o.fontFamily);
+  return char ? Math.round(char * (factor - 1)) : 0;
 }
 
 function appearanceKey(s?: TerminalSettings) {
@@ -255,6 +311,17 @@ function TerminalView(props: TerminalPaneProps) {
   const { address } = props;
   const latest = React.useRef(props);
   latest.current = props;
+  const liveSetRef = React.useRef<{ src?: readonly string[]; set: Set<string> }>({
+    src: undefined,
+    set: new Set(),
+  });
+  const getLiveSet = () => {
+    const src = latest.current.liveAddresses;
+    if (liveSetRef.current.src !== src) {
+      liveSetRef.current = { src, set: new Set(src) };
+    }
+    return liveSetRef.current.set;
+  };
   const host = React.useRef<HTMLDivElement>(null),
     searchField = React.useRef<HTMLInputElement>(null);
   const [attempt, retry] = React.useReducer((n) => n + 1, 0),
@@ -271,9 +338,13 @@ function TerminalView(props: TerminalPaneProps) {
     find(query: string, previous: boolean): void;
     clear(): void;
     dispatch: TerminalDispatch;
-    measure(): void;
+    measure(force?: boolean): void;
     view(): void;
     applyTheme(): void;
+    restoreScroll(): void;
+    flushHidden(): Promise<void>;
+    appliedSettingsKey: string;
+    appliedTheme: WorkbenchTheme | undefined;
   } | null>(null);
   const showSearch = () => {
     setFind(true);
@@ -312,10 +383,17 @@ function TerminalView(props: TerminalPaneProps) {
         if (url) window.open(url, "_blank", "noopener,noreferrer");
       }
     }
-    const initialTheme = terminalTheme(el, latest.current.settings?.theme);
-    let lastThemeKey = `${latest.current.settings?.theme ?? ""}|${initialTheme.background}|${initialTheme.foreground}|${initialTheme.cursor}`;
+    const initialOptions = appearance(latest.current.settings);
+    const initialLetterSpacing = letterSpacingOf(
+      initialOptions,
+      latest.current.settings?.cellWidth,
+    );
+    const initialThemePreset = latest.current.settings?.theme;
+    const initialTheme = terminalTheme(el, initialThemePreset);
+    let lastThemeKey = `${initialThemePreset ?? ""}|${initialTheme.background}|${initialTheme.foreground}|${initialTheme.cursor}`;
     const term = new Terminal({
-      ...appearance(latest.current.settings),
+      ...initialOptions,
+      letterSpacing: initialLetterSpacing,
       allowProposedApi: true,
       allowTransparency: false,
       cursorBlink: true,
@@ -338,30 +416,39 @@ function TerminalView(props: TerminalPaneProps) {
     term.loadAddon(fit);
     term.open(el);
     // DSH or user theme preferences can switch without remounting the plugin.
+    let unsubTheme: (() => void) | undefined;
+    const syncThemeSubscription = (preset?: WorkbenchTheme) => {
+      const needsDomTheme = !preset || preset === "follow-dsh";
+      if (needsDomTheme && !unsubTheme) unsubTheme = subscribeThemeChange(applyTheme);
+      else if (!needsDomTheme && unsubTheme) {
+        unsubTheme();
+        unsubTheme = undefined;
+      }
+    };
     const applyTheme = () => {
       if (dom.signal.aborted) return;
-      const nextTheme = terminalTheme(el, latest.current.settings?.theme);
-      const nextKey = `${latest.current.settings?.theme ?? ""}|${nextTheme.background}|${nextTheme.foreground}|${nextTheme.cursor}`;
+      const preset = latest.current.settings?.theme;
+      syncThemeSubscription(preset);
+      const nextTheme = terminalTheme(el, preset);
+      const nextKey = `${preset ?? ""}|${nextTheme.background}|${nextTheme.foreground}|${nextTheme.cursor}`;
       if (nextKey === lastThemeKey) return;
       lastThemeKey = nextKey;
       term.options.theme = nextTheme;
       session?.facts();
     };
-    const themeObserver = new MutationObserver(applyTheme);
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme", "data-appearance", "data-ds-dark-theme"],
-    });
-    themeObserver.observe(document.body, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme", "data-appearance", "data-ds-dark-theme"],
-    });
-    const media = matchMedia("(prefers-color-scheme: dark)"),
-      onMedia = () => applyTheme();
-    media.addEventListener?.("change", onMedia);
+    syncThemeSubscription(initialThemePreset);
     let measureFrame = 0;
-    function measure() {
-      if (!dom.signal.aborted && el!.clientWidth >= 48 && el!.clientHeight >= 24) fit.fit();
+    let lastMeasuredW = 0,
+      lastMeasuredH = 0;
+    function measure(force = false) {
+      if (dom.signal.aborted) return;
+      const w = el!.clientWidth,
+        h = el!.clientHeight;
+      if (w < 48 || h < 24) return;
+      if (!force && w === lastMeasuredW && h === lastMeasuredH) return;
+      lastMeasuredW = w;
+      lastMeasuredH = h;
+      fit.fit();
     }
     function scheduleMeasure() {
       if (measureFrame || dom.signal.aborted) return;
@@ -371,10 +458,16 @@ function TerminalView(props: TerminalPaneProps) {
         view();
       });
     }
-    measure();
-    void document.fonts?.ready?.then(() => {
-      if (!dom.signal.aborted) scheduleMeasure();
-    });
+    measure(true);
+    if (document.fonts && document.fonts.status !== "loaded") {
+      void document.fonts.ready.then(() => {
+        if (!dom.signal.aborted) {
+          lastMeasuredW = 0;
+          lastMeasuredH = 0;
+          scheduleMeasure();
+        }
+      });
+    }
     const session = new Attachment(term.cols, term.rows, () => displayOf(term));
     const search = new SearchAddon();
     search.activate(searchView(term));
@@ -509,6 +602,49 @@ function TerminalView(props: TerminalPaneProps) {
       cancelAnimationFrame(viewFrame);
       viewFrame = requestAnimationFrame(view);
     }
+    let savedAtBottom = true,
+      savedViewportY = 0;
+    const captureScroll = () => {
+      if (dom.signal.aborted || el!.clientWidth <= 0 || el!.clientHeight <= 0) return;
+      const buf = term.buffer.active;
+      if (buf.type !== "normal") return;
+      savedViewportY = buf.viewportY;
+      savedAtBottom = buf.viewportY >= buf.baseY;
+    };
+    const restoreScroll = () => {
+      if (dom.signal.aborted) return;
+      const rect = el!.getBoundingClientRect();
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.bottom > 0 &&
+        rect.right > 0 &&
+        rect.top < window.innerHeight &&
+        rect.left < window.innerWidth
+      ) {
+        intersecting = true;
+      }
+      const buf = term.buffer.active;
+      if (buf.type !== "normal") return;
+      if (savedAtBottom) term.scrollToBottom();
+      else term.scrollToLine(Math.min(savedViewportY, buf.baseY));
+    };
+    const pendingWrites = new Set<() => void>();
+    const write = (bytes: Uint8Array | string) =>
+      new Promise<void>((resolve) => {
+        if (dom.signal.aborted) {
+          resolve();
+          return;
+        }
+        const finish = () => {
+          pendingWrites.delete(finish);
+          resolve();
+        };
+        pendingWrites.add(finish);
+        term.write(bytes, finish);
+      });
+    const coalescer = new HiddenWriteCoalescer((bytes) => graphics.write(bytes, write));
+    const flushHidden = () => coalescer.flush();
     ref.current = {
       term,
       find: cb,
@@ -517,6 +653,10 @@ function TerminalView(props: TerminalPaneProps) {
       measure,
       view,
       applyTheme,
+      restoreScroll,
+      flushHidden,
+      appliedSettingsKey: appearanceKey(latest.current.settings),
+      appliedTheme: initialThemePreset,
     };
     const resizeObserver = new ResizeObserver(scheduleMeasure);
     resizeObserver.observe(el);
@@ -530,7 +670,16 @@ function TerminalView(props: TerminalPaneProps) {
     io?.observe(el);
     window.addEventListener("focus", scheduleView, opts);
     window.addEventListener("blur", scheduleView, opts);
-    document.addEventListener("visibilitychange", view, opts);
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (!document.hidden && latest.current.visible !== false && coalescer.hasPending) {
+          void coalescer.flush();
+        }
+        view();
+      },
+      opts,
+    );
     el.addEventListener(
       "focusin",
       () => {
@@ -540,14 +689,14 @@ function TerminalView(props: TerminalPaneProps) {
       opts,
     );
     el.addEventListener("focusout", scheduleView, opts);
-    subs.push(
-      term.onRender(() => {
-        if (!drawn) {
-          drawn = true;
-          scheduleView();
-        }
-      }),
-    );
+    const firstRenderSub = term.onRender(() => {
+      if (!drawn) {
+        drawn = true;
+        firstRenderSub.dispose();
+        scheduleView();
+      }
+    });
+    subs.push(firstRenderSub, term.onScroll(captureScroll));
     subs.push(
       listenInput(term, (s, automatic) => {
         input(enc.encode(s), automatic);
@@ -579,12 +728,7 @@ function TerminalView(props: TerminalPaneProps) {
         provideLinks(line, done) {
           const { text, starts, ends } = logicalLine(term.buffer.active, line, term.cols);
           done(
-            terminalLinks(
-              text,
-              address,
-              new Set(latest.current.liveAddresses),
-              !!latest.current.onPathLink,
-            ).map((l) => ({
+            terminalLinks(text, address, getLiveSet(), !!latest.current.onPathLink).map((l) => ({
               text: l.value,
               range: { start: starts[l.start], end: ends[l.end - 1] },
               activate: (e) => openLink(e, l.kind, l.value),
@@ -740,23 +884,8 @@ function TerminalView(props: TerminalPaneProps) {
     setEndDetail({});
     setActivity("");
     setMessage("");
-    const pendingWrites = new Set<() => void>();
-    const write = (bytes: Uint8Array | string) =>
-      new Promise<void>((resolve) => {
-        if (dom.signal.aborted) {
-          resolve();
-          return;
-        }
-        const finish = () => {
-          pendingWrites.delete(finish);
-          resolve();
-        };
-        pendingWrites.add(finish);
-        term.write(bytes, finish);
-      });
-    let replay = Promise.resolve();
     void session.open(address, latest.current.attach, {
-      data: (bytes) => (replay = replay.then(() => graphics.write(bytes, write))),
+      data: (bytes) => coalescer.push(bytes, latest.current.visible === false || document.hidden),
       ready() {
         setPhase("ready");
         setEndDetail({});
@@ -765,23 +894,29 @@ function TerminalView(props: TerminalPaneProps) {
         scheduleView();
       },
       end(event) {
-        setPhase(event.kind);
-        setEndDetail({ message: event.message, code: event.code });
-        setActivity("");
-        latest.current.onStatus?.(address, event.kind, event.message);
-        view();
+        const applyEnd = () => {
+          if (dom.signal.aborted) return;
+          setPhase(event.kind);
+          setEndDetail({ message: event.message, code: event.code });
+          setActivity("");
+          latest.current.onStatus?.(address, event.kind, event.message);
+          view();
+        };
+        if (coalescer.hasPending) void coalescer.flush().finally(applyEnd);
+        else applyEnd();
       },
     });
     return () => {
       dom.abort();
-      themeObserver.disconnect();
-      media.removeEventListener?.("change", onMedia);
+      unsubTheme?.();
+      unsubTheme = undefined;
       resizeObserver.disconnect();
       io?.disconnect();
       cancelAnimationFrame(measureFrame);
       cancelAnimationFrame(viewFrame);
       unregister?.();
       if (viewed) latest.current.onViewed?.(address, false);
+      coalescer.dispose();
       session.dispose();
       for (const done of pendingWrites) done();
       for (const sub of subs) sub.dispose();
@@ -791,26 +926,39 @@ function TerminalView(props: TerminalPaneProps) {
       el.replaceChildren();
     };
   }, [address, attempt]);
+  const prevVisible = React.useRef(props.visible !== false);
   React.useLayoutEffect(() => {
-    ref.current?.view();
-    if (props.focused && props.visible !== false) ref.current?.term.focus();
+    const r = ref.current;
+    const isVisible = props.visible !== false;
+    const becameVisible = isVisible && !prevVisible.current;
+    prevVisible.current = isVisible;
+    if (!r) return;
+    if (becameVisible) {
+      const flushed = r.flushHidden();
+      r.measure();
+      r.restoreScroll();
+      void flushed.then(() => {
+        if (latest.current.visible !== false) ref.current?.restoreScroll();
+      });
+    }
+    if (props.focused && isVisible) r.term.focus();
+    r.view();
   }, [props.focused, props.visible]);
   const settingsKey = appearanceKey(props.settings);
   React.useEffect(() => {
     const r = ref.current;
-    if (!r) return;
+    if (!r || r.appliedSettingsKey === settingsKey) return;
+    r.appliedSettingsKey = settingsKey;
     const options = appearance(props.settings);
     Object.assign(r.term.options, options);
-    const char = charWidth(options.fontWeight, options.fontSize, options.fontFamily);
-    if (char) {
-      r.term.options.letterSpacing = Math.round(
-        char * (finite(props.settings?.cellWidth, 1, 0.8, 2) - 1),
-      );
-    }
-    r.measure();
+    r.term.options.letterSpacing = letterSpacingOf(options, props.settings?.cellWidth);
+    r.measure(true);
   }, [settingsKey, attempt]);
   React.useEffect(() => {
-    ref.current?.applyTheme();
+    const r = ref.current;
+    if (!r || r.appliedTheme === props.settings?.theme) return;
+    r.appliedTheme = props.settings?.theme;
+    r.applyTheme();
   }, [props.settings?.theme, attempt]);
   React.useEffect(() => {
     if (find) ref.current?.find(query, false);

@@ -12,7 +12,9 @@ import {
   type Translator,
 } from "../i18n.ts";
 import {
+  children,
   chromeNames,
+  isContainer,
   normalizeChrome,
   panes,
   qualify,
@@ -22,12 +24,15 @@ import {
   wakeTabForTerminal,
   type ChromeRegion,
   type LayoutNode,
+  type LayoutTab,
+  type ScreenState,
 } from "../layout/index.ts";
 import { act, type Args, type Controls } from "../model/actions.ts";
 import { expandBinding, resolveKey } from "../model/keymap.ts";
 import { cleanPrefs, defaults, WORKBENCH_THEMES, type Prefs } from "../model/prefs.ts";
 import { dismissToast, enqueueToast, type Toast } from "../model/toast.ts";
 import { Workspace, where } from "../model/workspace.ts";
+import { WarmTabPool } from "../model/warm-pool.ts";
 import {
   AgentList,
   PeekBar,
@@ -141,15 +146,94 @@ function coreOriginLabel(t: Translator, origin: string): string {
     : t("coreOrigin.custom");
 }
 
+const EMPTY_VIEWED: readonly string[] = [];
+const DESTRUCTIVE_COMMANDS = new Set(["pane.close", "space.close", "tab.close"]);
+const MAX_WARM_TABS = 8;
+const MAX_WARM_PANES = 12;
+const WARM_TAB_IDLE_MS = 5 * 60 * 1000;
+
+const soundPool = new Map<string, HTMLAudioElement>();
+function playSound(src: string) {
+  let audio = soundPool.get(src);
+  if (!audio) {
+    audio = new Audio(src);
+    soundPool.set(src, audio);
+  } else {
+    audio.currentTime = 0;
+  }
+  void audio.play().catch(() => {});
+}
+
+function firstTerminalPane(node: LayoutNode): LayoutNode | undefined {
+  if (!isContainer(node)) return node.content?.terminal ? node : undefined;
+  for (const c of children(node)) {
+    const found = firstTerminalPane(c);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function hasRegion(r: ChromeRegion | null, id: string): boolean {
   if (!r) return false;
   if (r.id === id) return true;
   return r.children.some((c) => hasRegion(c, id));
 }
 
+function hasRegionKind(r: ChromeRegion | null, kind: string): boolean {
+  if (!r) return false;
+  if (r.kind === kind) return true;
+  return r.children.some((c) => hasRegionKind(c, kind));
+}
+
 const WorkbenchStyles = React.memo(function WorkbenchStyles() {
   return <style>{css + "\n" + XTERM_CSS}</style>;
 });
+
+interface TabLayerProps {
+  active: boolean;
+  tab: LayoutTab;
+  machine: string;
+  w: Workspace;
+  zoom: string | null;
+  activePane?: string;
+  live: readonly string[];
+  prefs: Prefs;
+  shown: Record<string, string>;
+  renderLeaf: (n: LayoutNode, hiddenByZoom: boolean) => React.ReactNode;
+}
+
+const TabLayer = React.memo(
+  function TabLayer({ active, tab, machine, w, zoom, activePane, renderLeaf }: TabLayerProps) {
+    return (
+      <div
+        className={active ? "hd-tab-layer hd-tab-layer-active" : "hd-tab-layer"}
+        data-active-tab={active ? "true" : undefined}
+        hidden={!active}
+      >
+        <NodeView
+          node={tab.root}
+          w={w}
+          tab={tab.id}
+          machine={machine}
+          leaf={renderLeaf}
+          zoomedPane={zoom}
+          activePane={activePane}
+        />
+      </div>
+    );
+  },
+  (prev, next) => {
+    if (prev.active || next.active) return false;
+    return (
+      prev.tab === next.tab &&
+      prev.machine === next.machine &&
+      prev.zoom === next.zoom &&
+      prev.live === next.live &&
+      prev.prefs === next.prefs &&
+      prev.shown === next.shown
+    );
+  },
+);
 
 export function Workbench({
   api,
@@ -308,7 +392,7 @@ export function Workbench({
     allowed = online && w.docs.has(m) && !w.failures.has(m);
   const tracked = useAgentActivity({
     terminals: w.terms,
-    viewed: modal || question ? [] : viewed,
+    viewed: modal || question ? EMPTY_VIEWED : viewed,
     disabled: !online,
     onError: (e) => w.report(e),
     onSeen: (address, turn) =>
@@ -330,8 +414,7 @@ export function Workbench({
           }),
         );
       if (prefs.sounds) {
-        const audio = new Audio(n.kind === "blocked" ? requestSound : doneSound);
-        void audio.play().catch(() => {});
+        playSound(n.kind === "blocked" ? requestSound : doneSound);
       }
       if (
         n.toast &&
@@ -397,13 +480,16 @@ export function Workbench({
       urgentAddress,
     };
   }, [w.terms, tracked]);
-  const rawByAddress = React.useMemo(
-    () => new Map(w.raw.map((r) => [r.address as string, r])),
-    [w.raw],
-  );
-  const live = termIndex.live;
+  const liveRef = React.useRef<string[]>([]);
+  const live = React.useMemo(() => {
+    const next = termIndex.live;
+    const prev = liveRef.current;
+    if (prev.length === next.length && prev.every((a, i) => a === next[i])) return prev;
+    liveRef.current = next;
+    return next;
+  }, [termIndex.live]);
+  const rawByAddress = w.rawByAddress;
   const peek = v.peek ? termIndex.byAddress.get(v.peek) : undefined;
-  const zoom = tab ? v.tabs[tab.id]?.zoomed : null;
   const popup = (name: string, args: Args = {}) => {
     M(name);
     D(args);
@@ -429,8 +515,9 @@ export function Workbench({
     else if (peek) w.view({ type: "terminal.peek", terminal: null });
   }
   function measure() {
+    const scope = root.current?.querySelector(".hd-tab-layer-active") ?? root.current;
     return new Map(
-      Array.from(root.current?.querySelectorAll<HTMLElement>("[data-hd-node]") ?? [], (el) => [
+      Array.from(scope?.querySelectorAll<HTMLElement>("[data-hd-node]") ?? [], (el) => [
         el.dataset.hdNode!,
         el.getBoundingClientRect(),
       ]),
@@ -523,7 +610,7 @@ export function Workbench({
     void (async () => {
       try {
         const value = await api.call("programs", {});
-        if (value?.programs) w.setPrograms(value.programs);
+        if (value?.programs) w.setPrograms(value.programs, value.agents);
         else w.setPrograms(bundledPrograms.programs);
       } catch {
         try {
@@ -649,31 +736,34 @@ export function Workbench({
     },
     [api],
   );
-  const action = async (kind: AgentAction, address: string) => {
-    const term = w.terms.find((r) => r.address === address);
-    if (!term) throw Error("Terminal closed");
-    if (kind === "focus" || kind === "peek")
-      await run(kind === "focus" ? "agent.focus" : "terminal.peek", {
-        terminal: address,
-      });
-    else if (kind === "pin" || kind === "unpin")
-      await run("terminal.pin", { terminal: address, pinned: kind === "pin" });
-    else if (kind === "unread") {
-      if (term.turn)
-        await api.call("label", {
+  const action = React.useCallback(
+    async (kind: AgentAction, address: string) => {
+      const term = w.terms.find((r) => r.address === address);
+      if (!term) throw Error("Terminal closed");
+      if (kind === "focus" || kind === "peek")
+        await runner.current(kind === "focus" ? "agent.focus" : "terminal.peek", {
           terminal: address,
-          labels: { "herdr.seen": String(term.turn - 1) },
         });
-    } else
-      await run(kind === "park" ? "terminal.park" : "terminal.keep", {
-        terminal: address,
-        ...(kind === "park"
-          ? {}
-          : {
-              place: kind === "keep" ? "tab" : kind === "keep-right" ? "right" : "down",
-            }),
-      });
-  };
+      else if (kind === "pin" || kind === "unpin")
+        await runner.current("terminal.pin", { terminal: address, pinned: kind === "pin" });
+      else if (kind === "unread") {
+        if (term.turn)
+          await api.call("label", {
+            terminal: address,
+            labels: { "herdr.seen": String(term.turn - 1) },
+          });
+      } else
+        await runner.current(kind === "park" ? "terminal.park" : "terminal.keep", {
+          terminal: address,
+          ...(kind === "park"
+            ? {}
+            : {
+                place: kind === "keep" ? "tab" : kind === "keep-right" ? "right" : "down",
+              }),
+        });
+    },
+    [w, api],
+  );
   const start = () => {
     sessionStorage.setItem("herdr.connected", "true");
     void w.connect();
@@ -682,157 +772,268 @@ export function Workbench({
     sessionStorage.removeItem("herdr.connected");
     w.disconnect();
   };
-  const addressOf = (n: LayoutNode) =>
-    v.shown[n.id] || (n.content?.terminal ? qualify(n.content.terminal, m) : "");
+  const viewerKey = (paneId: string, machine = m) =>
+    "pane:" + (machine ? machine + "/" : "") + paneId;
+  const addressOf = (n: LayoutNode, machine = m, screen: ScreenState = v) =>
+    screen.shown[n.id] || (n.content?.terminal ? qualify(n.content.terminal, machine) : "");
   const terminal = (
     address: string,
     pane?: LayoutNode,
     overlay = false,
-    viewer = overlay ? "peek" : pane ? "pane:" + pane.id : "block:" + address,
-  ) => (
-    <TerminalPane
-      key={address}
-      address={address}
-      attach={api.attach}
-      pasteFiles={api.pasteFiles}
-      focused={(!peek || overlay) && !modal && !question && (overlay || p?.id === pane?.id)}
-      visible={!modal && !question && (overlay || !peek)}
-      liveAddresses={live}
-      onViewed={onViewed}
-      registerCommands={(a, f) => {
-        const remove = register(a, f);
-        viewerCommands.current.set(viewer, f);
-        return () => {
-          remove();
-          if (viewerCommands.current.get(viewer) === f) viewerCommands.current.delete(viewer);
-        };
-      }}
-      onShortcut={stableShortcut}
-      settings={prefs}
-      onPeek={stablePeek}
-      onPathLink={stablePathLink}
-      rightClick={
-        rawByAddress.get(address)?.labels?.["herdr.right-click"] === "program" ? "program" : "menu"
-      }
-      onFocus={() => {
-        focusAddr.current = address;
-        focusViewer.current = { address, key: viewer, model: !!pane };
-        if (pane && w.selection.p?.id !== pane.id) w.view({ type: "pane.focus", pane: pane.id });
-      }}
-      onContextMenu={(a) => popup("menu", { address: a, viewer, pane: pane?.id, machine: m })}
-    />
-  );
-
-  function leaf(n: LayoutNode) {
-    const address = addressOf(n);
-    const record = address ? termIndex.byAddress.get(address) : undefined;
-    const label =
-      n.title || (record ? terminalTitle(record) : "") || address || n.content?.mod || n.type;
-    const cwd = address ? w.cwd(address) : undefined;
-    const status = address ? termIndex.statusByAddress.get(address) : undefined;
-    const isZoomed = zoom === n.id;
+    viewer = overlay ? "peek" : pane ? viewerKey(pane.id, m) : "block:" + address,
+    ctx?: { machine: string; tabActive: boolean; paneHidden: boolean; activePaneId?: string },
+  ) => {
+    const machine = ctx?.machine ?? m;
+    const isVisible =
+      !modal &&
+      !question &&
+      (overlay || (!peek && (ctx ? ctx.tabActive && !ctx.paneHidden : true)));
+    const isFocused =
+      isVisible &&
+      (overlay ||
+        (!peek &&
+          (ctx
+            ? ctx.tabActive && !ctx.paneHidden && ctx.activePaneId === pane?.id
+            : p?.id === pane?.id)));
     return (
-      <>
-        <header
-          className="hd-pane-head"
-          onContextMenu={(e) => {
-            e.preventDefault();
-            popup("menu", { address, viewer: "pane:" + n.id, pane: n.id, machine: m });
-          }}
-        >
-          <button
-            className="hd-grip"
-            title={t("dragToSwapOrSplit")}
-            draggable={!zoom && n.movable !== false}
-            onDragStart={(e) => e.dataTransfer.setData("herdr/pane", n.id)}
-          >
-            <IconGrip size={13} />
-          </button>
-          <span className="hd-pane-icon" aria-hidden="true">
-            {address ? <IconTerminal size={13} /> : <IconLayers size={13} />}
-          </span>
-          <button
-            className="hd-name"
-            onClick={() => w.view({ type: "pane.focus", pane: n.id })}
-            onDoubleClick={() => fire("pane.rename", { pane: n.id })}
-          >
-            {label}
-          </button>
-          {status === "working" && (
-            <span className="hd-agent-badge-working" title={t("status.working")}>
-              <IconSpinner size={12} />
-            </span>
-          )}
-          {status === "blocked" && (
-            <span className="hd-status-pill hd-status-blocked">{t("status.blocked")}</span>
-          )}
-          {status === "done" && (
-            <span className="hd-tab-dot" data-status="done" title={t("status.done")} />
-          )}
-          {(cwd || address) && (
-            <small className="hd-pane-meta" title={cwd ? `${cwd} (${address})` : address}>
-              {cwd || address}
-            </small>
-          )}
-          <span className="hd-spacer" />
-          <div className="hd-pane-tools">
-            {address && (
-              <>
-                <button
-                  title={t("splitRight")}
-                  aria-label={t("splitRight")}
-                  onClick={() => fire("pane.split", { pane: n.id, direction: "right" })}
-                >
-                  <IconSplitRight size={13} />
-                </button>
-                <button
-                  title={t("splitDown")}
-                  aria-label={t("splitDown")}
-                  onClick={() => fire("pane.split", { pane: n.id, direction: "down" })}
-                >
-                  <IconSplitDown size={13} />
-                </button>
-              </>
-            )}
-            <button
-              title={isZoomed ? t("restorePane") : t("zoomPane")}
-              aria-label={isZoomed ? t("restorePane") : t("zoomPane")}
-              onClick={() => fire("pane.zoom", { pane: n.id })}
-            >
-              {isZoomed ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
-            </button>
-            <button
-              title={t("paneActions")}
-              aria-label={t("paneActions")}
-              onClick={() =>
-                popup("menu", { address, viewer: "pane:" + n.id, pane: n.id, machine: m })
-              }
-            >
-              <IconMore size={13} />
-            </button>
-          </div>
-        </header>
-        {!address ? (
-          <div className="hd-empty hd-empty-compact">
-            <div className="hd-emblem hd-emblem-sm">
-              <IconLayers size={20} />
-            </div>
-            <strong>{n.content?.mod || n.type}</strong>
-            <p>{t("modRetained")}</p>
-          </div>
-        ) : !online ? (
-          <div className="hd-empty hd-empty-compact">
-            <p>{t("connectionInterrupted")}</p>
-          </div>
-        ) : (
-          terminal(address, n)
-        )}
-      </>
+      <TerminalPane
+        key={address}
+        address={address}
+        attach={api.attach}
+        pasteFiles={api.pasteFiles}
+        focused={isFocused}
+        visible={isVisible}
+        liveAddresses={live}
+        onViewed={onViewed}
+        registerCommands={(a, f) => {
+          const remove = register(a, f);
+          viewerCommands.current.set(viewer, f);
+          return () => {
+            remove();
+            if (viewerCommands.current.get(viewer) === f) viewerCommands.current.delete(viewer);
+          };
+        }}
+        onShortcut={stableShortcut}
+        settings={prefs}
+        onPeek={stablePeek}
+        onPathLink={stablePathLink}
+        rightClick={
+          rawByAddress.get(address)?.labels?.["herdr.right-click"] === "program"
+            ? "program"
+            : "menu"
+        }
+        onFocus={() => {
+          if (ctx && (!ctx.tabActive || ctx.paneHidden)) return;
+          focusAddr.current = address;
+          focusViewer.current = { address, key: viewer, model: !!pane };
+          if (pane && w.selected(machine).p?.id !== pane.id)
+            w.view({ type: "pane.focus", pane: pane.id }, machine);
+        }}
+        onContextMenu={(a) => popup("menu", { address: a, viewer, pane: pane?.id, machine })}
+      />
     );
+  };
+
+  function makeLeaf(
+    machine: string,
+    screen: ScreenState,
+    tabActive: boolean,
+    activePaneId: string | undefined,
+    tabZoomId: string | null,
+  ) {
+    return function leaf(n: LayoutNode, hiddenByZoom: boolean) {
+      const address = addressOf(n, machine, screen);
+      const record = address ? termIndex.byAddress.get(address) : undefined;
+      const label =
+        n.title || (record ? terminalTitle(record) : "") || address || n.content?.mod || n.type;
+      const cwd = address ? w.cwd(address) : undefined;
+      const status = address ? termIndex.statusByAddress.get(address) : undefined;
+      const isZoomed = tabZoomId === n.id;
+      const paneViewer = viewerKey(n.id, machine);
+      return (
+        <>
+          <header
+            className="hd-pane-head"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              popup("menu", { address, viewer: paneViewer, pane: n.id, machine });
+            }}
+          >
+            <button
+              className="hd-grip"
+              title={t("dragToSwapOrSplit")}
+              draggable={!tabZoomId && n.movable !== false}
+              onDragStart={(e) => e.dataTransfer.setData("herdr/pane", n.id)}
+            >
+              <IconGrip size={13} />
+            </button>
+            <span className="hd-pane-icon" aria-hidden="true">
+              {address ? <IconTerminal size={13} /> : <IconLayers size={13} />}
+            </span>
+            <button
+              className="hd-name"
+              onClick={() => w.view({ type: "pane.focus", pane: n.id }, machine)}
+              onDoubleClick={() => fire("pane.rename", { pane: qualify(n.id, machine) })}
+            >
+              {label}
+            </button>
+            {status === "working" && (
+              <span className="hd-agent-badge-working" title={t("status.working")}>
+                <IconSpinner size={12} />
+              </span>
+            )}
+            {status === "blocked" && (
+              <span className="hd-status-pill hd-status-blocked">{t("status.blocked")}</span>
+            )}
+            {status === "done" && (
+              <span className="hd-tab-dot" data-status="done" title={t("status.done")} />
+            )}
+            {(cwd || address) && (
+              <small className="hd-pane-meta" title={cwd ? `${cwd} (${address})` : address}>
+                {cwd || address}
+              </small>
+            )}
+            <span className="hd-spacer" />
+            <div className="hd-pane-tools">
+              {address && (
+                <>
+                  <button
+                    title={t("splitRight")}
+                    aria-label={t("splitRight")}
+                    onClick={() =>
+                      fire("pane.split", { pane: qualify(n.id, machine), direction: "right" })
+                    }
+                  >
+                    <IconSplitRight size={13} />
+                  </button>
+                  <button
+                    title={t("splitDown")}
+                    aria-label={t("splitDown")}
+                    onClick={() =>
+                      fire("pane.split", { pane: qualify(n.id, machine), direction: "down" })
+                    }
+                  >
+                    <IconSplitDown size={13} />
+                  </button>
+                </>
+              )}
+              <button
+                title={isZoomed ? t("restorePane") : t("zoomPane")}
+                aria-label={isZoomed ? t("restorePane") : t("zoomPane")}
+                onClick={() => fire("pane.zoom", { pane: qualify(n.id, machine) })}
+              >
+                {isZoomed ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
+              </button>
+              <button
+                title={t("paneActions")}
+                aria-label={t("paneActions")}
+                onClick={() => popup("menu", { address, viewer: paneViewer, pane: n.id, machine })}
+              >
+                <IconMore size={13} />
+              </button>
+            </div>
+          </header>
+          {!address ? (
+            <div className="hd-empty hd-empty-compact">
+              <div className="hd-emblem hd-emblem-sm">
+                <IconLayers size={20} />
+              </div>
+              <strong>{n.content?.mod || n.type}</strong>
+              <p>{t("modRetained")}</p>
+            </div>
+          ) : !online ? (
+            <div className="hd-empty hd-empty-compact">
+              <p>{t("connectionInterrupted")}</p>
+            </div>
+          ) : (
+            terminal(address, n, false, paneViewer, {
+              machine,
+              tabActive,
+              paneHidden: hiddenByZoom,
+              activePaneId,
+            })
+          )}
+        </>
+      );
+    };
   }
 
+  // Bounded LRU + pane-budget + idle-TTL warm tab pool: keeps recently visited
+  // tabs mounted (hidden) for instant switching while bounding total xterm
+  // instances and releasing stale background tabs automatically.
+  const warmPoolRef = React.useRef<WarmTabPool | null>(null);
+  if (!warmPoolRef.current) {
+    warmPoolRef.current = new WarmTabPool({
+      maxTabs: MAX_WARM_TABS,
+      maxPanes: MAX_WARM_PANES,
+      idleMs: WARM_TAB_IDLE_MS,
+    });
+  }
+  const [warmTick, bumpWarmTick] = React.useReducer((n: number) => n + 1, 0);
+  const activeTabKey = online && tab ? `${m}\0${tab.id}` : null;
+  const warmEntries = React.useMemo(() => {
+    const pool = warmPoolRef.current!;
+    if (!online) {
+      pool.clear();
+      return [];
+    }
+
+    // Index all live tabs and their pane counts across connected machines.
+    const liveTabs = new Map<string, { machine: string; tab: LayoutTab }>();
+    const livePaneCounts = new Map<string, number>();
+    for (const [machine, doc] of w.docs) {
+      for (const sp of doc.spaces) {
+        for (const tb of sp.tabs) {
+          const key = `${machine}\0${tb.id}`;
+          liveTabs.set(key, { machine, tab: tb });
+          livePaneCounts.set(key, Math.max(1, panes(tb.root).length));
+        }
+      }
+    }
+    const keptKeys = pool.sync(livePaneCounts, activeTabKey, Date.now());
+
+    const entries: Array<{
+      key: string;
+      machine: string;
+      tab: LayoutTab;
+      screen: ScreenState;
+      active: boolean;
+      zoom: string | null;
+      activePane: string | undefined;
+    }> = [];
+    for (const key of keptKeys) {
+      const resolved = liveTabs.get(key);
+      if (!resolved) continue;
+      const screen = w.screen(resolved.machine);
+      const tabView = screen.tabs[resolved.tab.id];
+      const active = key === activeTabKey;
+      entries.push({
+        key,
+        machine: resolved.machine,
+        tab: resolved.tab,
+        screen,
+        active,
+        zoom: tabView?.zoomed ?? null,
+        activePane: active ? p?.id : (tabView?.focused ?? undefined),
+      });
+    }
+    return entries;
+  }, [online, activeTabKey, p?.id, w.revision, warmTick]);
+
+  // Schedule a single timer only when at least one inactive warm tab exists so
+  // idle tabs are evicted after WARM_TAB_IDLE_MS without polling.
+  React.useEffect(() => {
+    if (!online) return;
+    const pool = warmPoolRef.current;
+    if (!pool) return;
+    const nextMs = pool.nextExpiryMs(activeTabKey, Date.now());
+    if (nextMs === null) return;
+    const timer = setTimeout(bumpWarmTick, Math.max(1000, nextMs + 50));
+    return () => clearTimeout(timer);
+  }, [online, activeTabKey, warmEntries.length, warmTick]);
+
   function tile() {
-    if (!tab)
+    if (!tab && warmEntries.length === 0)
       return (
         <div className="hd-empty hd-empty-canvas">
           <div className="hd-emblem">
@@ -852,14 +1053,65 @@ export function Workbench({
           </div>
         </div>
       );
-    const node = zoom ? (panes(tab.root).find((n) => n.id === zoom) ?? tab.root) : tab.root;
-    return <NodeView node={node} w={w} tab={tab.id} leaf={leaf} zoom={!!zoom} activePane={p?.id} />;
+    return (
+      <div className="hd-tab-layers">
+        {!tab && (
+          <div className="hd-tab-layer hd-tab-layer-active" data-active-tab="true">
+            <div className="hd-empty hd-empty-canvas">
+              <div className="hd-emblem">
+                <IconLayers size={24} />
+              </div>
+              <h2>{t("noSpace")}</h2>
+              <p>{w.failures.get(m) || t("spaceHint")}</p>
+              <div className="hd-empty-actions">
+                <button
+                  disabled={!allowed}
+                  className="hd-primary"
+                  onClick={() => popup("launch", { kind: "space" })}
+                >
+                  <IconPlus size={14} />
+                  <span>{t("newSpace")}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {warmEntries.map((entry) => (
+          <TabLayer
+            key={entry.key}
+            active={entry.active}
+            tab={entry.tab}
+            machine={entry.machine}
+            w={w}
+            zoom={entry.zoom}
+            activePane={entry.activePane}
+            live={live}
+            prefs={prefs}
+            shown={entry.screen.shown}
+            renderLeaf={makeLeaf(
+              entry.machine,
+              entry.screen,
+              entry.active,
+              entry.activePane,
+              entry.zoom,
+            )}
+          />
+        ))}
+      </div>
+    );
   }
 
   const spaceName = (sp: any, machine = m) => w.spaceDisplayName(sp, machine);
 
+  const machineList = React.useMemo(() => {
+    const names = ["", ...w.machines.map((r) => r.name).sort()];
+    const byName = new Map<string, any>();
+    for (const r of w.machines) byName.set(r.name, r);
+    return { names, byName };
+  }, [w.machines]);
+
   function spaces() {
-    const allMachines = ["", ...w.machines.map((r) => r.name).sort()];
+    const allMachines = machineList.names;
     const multiMachine = allMachines.length > 1;
     const totalSpaces = allMachines.reduce((n, machine) => n + w.doc(machine).spaces.length, 0);
     return (
@@ -896,7 +1148,7 @@ export function Workbench({
         {!spacesFolded && (
           <div className="hd-spaces-list">
             {allMachines.map((machine) => {
-              const info = machine ? w.machines.find((r) => r.name === machine) : undefined;
+              const info = machine ? machineList.byName.get(machine) : undefined;
               const state = machine ? info?.state : online ? "connected" : "offline";
               const machineSpaces = w.doc(machine).spaces;
               const isFolded = foldedMachines.has(machine);
@@ -982,10 +1234,12 @@ export function Workbench({
                             className="hd-name"
                             title={name}
                             aria-pressed={active}
-                            onClick={() => {
-                              w.select(machine);
-                              w.view({ type: "space.select", id: sp.id });
-                            }}
+                            onClick={() =>
+                              w.batch(() => {
+                                w.select(machine);
+                                w.view({ type: "space.select", id: sp.id }, machine);
+                              })
+                            }
                             onDoubleClick={() => {
                               w.select(machine);
                               fire("space.rename", { id: sp.id });
@@ -1029,9 +1283,9 @@ export function Workbench({
 
   const tabStatus = (id: string, machine = m): string | null =>
     termIndex.tabBest.get(qualify(id, machine)) ?? null;
-  const tabDisplayTitle = (x: any, index: number, machine = m): string => {
+  const tabDisplayTitle = (x: LayoutTab, index: number, machine = m): string => {
     if (x.name) return x.name;
-    const firstPane = panes(x.root).find((n) => n.content?.terminal);
+    const firstPane = firstTerminalPane(x.root);
     if (firstPane?.content?.terminal) {
       const rec = termIndex.byAddress.get(qualify(firstPane.content.terminal, machine));
       const title = firstPane.title || (rec ? terminalTitle(rec) : "");
@@ -1043,67 +1297,73 @@ export function Workbench({
     termIndex.spaceBest.get(qualify(id, machine)) ?? null;
 
   function tabs() {
-    const settledCount = s?.tabs.filter((x) => v.tabs[x.id]?.settled).length ?? 0;
+    const visibleTabs: Array<{ tab: LayoutTab; index: number }> = [];
+    let settledCount = 0;
+    if (s) {
+      for (let i = 0; i < s.tabs.length; i++) {
+        const item = s.tabs[i]!;
+        if (v.tabs[item.id]?.settled) settledCount++;
+        else visibleTabs.push({ tab: item, index: i });
+      }
+    }
     return (
       <nav className="hd-tabs" aria-label={t("tabsAria")}>
-        {s?.tabs
-          .filter((x) => !v.tabs[x.id]?.settled)
-          .map((x) => {
-            const active = x.id === tab?.id;
-            const status = tabStatus(x.id);
-            return (
-              <div
-                key={x.id}
-                className="hd-tab"
-                data-active={active ? "true" : undefined}
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData("herdr/tab", x.id)}
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes("herdr/tab")) e.preventDefault();
-                }}
-                onDrop={(e) => {
-                  const id = e.dataTransfer.getData("herdr/tab");
-                  if (id) fire("tab.move", { id, index: s.tabs.indexOf(x) + 1 });
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  popup("tab-menu", { id: x.id });
+        {visibleTabs.map(({ tab: x, index }) => {
+          const active = x.id === tab?.id;
+          const status = tabStatus(x.id);
+          return (
+            <div
+              key={x.id}
+              className="hd-tab"
+              data-active={active ? "true" : undefined}
+              draggable
+              onDragStart={(e) => e.dataTransfer.setData("herdr/tab", x.id)}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("herdr/tab")) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                const id = e.dataTransfer.getData("herdr/tab");
+                if (id) fire("tab.move", { id, index: index + 1 });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                popup("tab-menu", { id: x.id });
+              }}
+            >
+              <button
+                className="hd-tab-trigger"
+                aria-pressed={active}
+                onClick={() => w.view({ type: "tab.select", id: x.id })}
+                onDoubleClick={() => fire("tab.rename", { id: x.id })}
+              >
+                <span className="hd-tab-label">{tabDisplayTitle(x, index)}</span>
+                {status === "working" ? (
+                  <span className="hd-agent-badge-working" title={t("status.working")}>
+                    <IconSpinner size={11} />
+                  </span>
+                ) : status && (status === "blocked" || status === "done") ? (
+                  <span
+                    className="hd-tab-dot"
+                    data-status={status}
+                    title={statusLabel(t, status)}
+                    aria-label={t("tabHasAgent", { status: statusLabel(t, status) })}
+                  />
+                ) : null}
+              </button>
+              <button
+                className="hd-tab-close"
+                aria-label={t("closeTab")}
+                title={t("closeTab")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fire("tab.close", { id: x.id });
                 }}
               >
-                <button
-                  className="hd-tab-trigger"
-                  aria-pressed={active}
-                  onClick={() => w.view({ type: "tab.select", id: x.id })}
-                  onDoubleClick={() => fire("tab.rename", { id: x.id })}
-                >
-                  <span className="hd-tab-label">{tabDisplayTitle(x, s.tabs.indexOf(x))}</span>
-                  {status === "working" ? (
-                    <span className="hd-agent-badge-working" title={t("status.working")}>
-                      <IconSpinner size={11} />
-                    </span>
-                  ) : status && ["blocked", "done"].includes(status) ? (
-                    <span
-                      className="hd-tab-dot"
-                      data-status={status}
-                      title={statusLabel(t, status)}
-                      aria-label={t("tabHasAgent", { status: statusLabel(t, status) })}
-                    />
-                  ) : null}
-                </button>
-                <button
-                  className="hd-tab-close"
-                  aria-label={t("closeTab")}
-                  title={t("closeTab")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    fire("tab.close", { id: x.id });
-                  }}
-                >
-                  <IconClose size={11} />
-                </button>
-              </div>
-            );
-          })}
+                <IconClose size={11} />
+              </button>
+            </div>
+          );
+        })}
         <button
           className="hd-tab-add"
           disabled={!allowed}
@@ -1166,12 +1426,20 @@ export function Workbench({
     </>
   );
 
-  const composedAgent = [
-    focusAddr.current,
-    p?.content?.terminal && qualify(p.content.terminal, m),
-    ...order.current,
-    ...live,
-  ].find((a) => a && termIndex.byAddress.get(a)?.status);
+  const composition = React.useMemo(() => renderChrome(chrome), [chrome]);
+  const inlineStatus = React.useMemo(() => hasRegion(composition, "status"), [composition]);
+  const hasAgentRegion = React.useMemo(() => hasRegionKind(composition, "agent"), [composition]);
+
+  const composedAgent = React.useMemo(() => {
+    if (!hasAgentRegion) return undefined;
+    const candidates = [
+      focusAddr.current,
+      p?.content?.terminal && qualify(p.content.terminal, m),
+      ...order.current,
+      ...live,
+    ];
+    return candidates.find((a) => a && termIndex.byAddress.get(a)?.status);
+  }, [hasAgentRegion, p?.content?.terminal, m, live, termIndex.byAddress]);
 
   function region(r: ChromeRegion): React.ReactNode {
     if (r.id === "sidebar") {
@@ -1304,8 +1572,10 @@ export function Workbench({
                   status: tabStatus(item.id, machine),
                   active: machine === m && space.id === s?.id && item.id === tab?.id,
                   run: () => {
-                    w.select(machine);
-                    w.view({ type: "tab.select", id: item.id });
+                    w.batch(() => {
+                      w.select(machine);
+                      w.view({ type: "tab.select", id: item.id }, machine);
+                    });
                     M("");
                   },
                 };
@@ -1331,10 +1601,6 @@ export function Workbench({
         ]
       : [];
 
-  const composition = React.useMemo(() => renderChrome(chrome), [chrome]);
-  const inlineStatus = React.useMemo(() => hasRegion(composition, "status"), [composition]);
-
-  const destructiveCommands = new Set(["pane.close", "space.close", "tab.close"]);
   const options = (pairs: [string, string, Args?][]) => {
     const filtered = pairs.filter(
       ([, c]) =>
@@ -1342,8 +1608,8 @@ export function Workbench({
         ((!c.startsWith("pane.") || detail.pane) && (!c.startsWith("terminal.") || detail.address)),
     );
     const list = filtered.map(([label, c, args], index) => {
-      const danger = destructiveCommands.has(c);
-      const prevDanger = index > 0 && destructiveCommands.has(filtered[index - 1]![1]);
+      const danger = DESTRUCTIVE_COMMANDS.has(c);
+      const prevDanger = index > 0 && DESTRUCTIVE_COMMANDS.has(filtered[index - 1]![1]);
       return (
         <React.Fragment key={label}>
           {danger && !prevDanger && index > 0 && <hr className="hd-menu-sep" />}

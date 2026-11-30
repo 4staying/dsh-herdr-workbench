@@ -27,12 +27,28 @@ export class KittyFramer {
     for (let i = 0; i < bytes.length; i++) {
       const b = bytes[i];
       if (this.state === 0) {
-        const esc = bytes.indexOf(27, i);
-        if (esc < 0) break;
-        literal(esc);
-        start = esc + 1;
-        this.state = 1;
-        i = esc;
+        let pos = i;
+        while (true) {
+          const esc = bytes.indexOf(27, pos);
+          if (esc < 0) {
+            i = bytes.length;
+            break;
+          }
+          const next1 = esc + 1 < bytes.length ? bytes[esc + 1] : -1;
+          if (next1 >= 0 && next1 !== 95) {
+            pos = esc + 1;
+            continue;
+          }
+          if (next1 === 95 && esc + 2 < bytes.length && bytes[esc + 2] !== 71) {
+            pos = esc + 2;
+            continue;
+          }
+          literal(esc);
+          start = esc + 1;
+          this.state = 1;
+          i = esc;
+          break;
+        }
         continue;
       }
       if (this.state === 1) {
@@ -316,7 +332,17 @@ export class KittyImages {
           throw Error("ENOTSUP:only inline RGB/RGBA/PNG images are supported");
         if (data.length > Math.ceil(MAX / 3) * 4 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(data))
           throw Error("EINVAL:image data");
-        let bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        let bytes: Uint8Array<ArrayBuffer>;
+        const fromBase64 = (
+          Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array<ArrayBuffer> }
+        ).fromBase64;
+        if (typeof fromBase64 === "function") {
+          bytes = fromBase64(data);
+        } else {
+          const bin = atob(data);
+          bytes = new Uint8Array(bin.length);
+          for (let j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+        }
         if (p.o === "z") bytes = await inflate(bytes);
         const format = natural(p, "f", 32),
           { width, height } = dimensions(bytes, format, natural(p, "s"), natural(p, "v"));

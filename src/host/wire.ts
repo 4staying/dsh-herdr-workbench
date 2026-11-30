@@ -58,63 +58,75 @@ export class CoreError extends Error {
     this.hint = hint;
   }
 }
-export function parseWireJson(text: string): unknown {
+function validateWireJson(text: string): void {
   // Reject duplicate object keys and non-round-trippable numeric literals. In particular
   // 9007199254740993 or a long decimal in an unknown mod field must not be silently
   // rounded by V8 and subsequently written into another client's core document.
   let i = 0;
+  const len = text.length;
   const whitespace = () => {
-    while (i < text.length && /[ \n\r\t]/.test(text[i]!)) i++;
+    while (i < len) {
+      const ch = text.charCodeAt(i);
+      if (ch === 32 || ch === 10 || ch === 13 || ch === 9) i++;
+      else break;
+    }
   };
   function stringToken() {
     const start = i++;
-    while (i < text.length) {
-      const c = text[i++];
-      if (c === '"') return text.slice(start, i);
-      if (c === "\\") i++;
+    while (i < len) {
+      const c = text.charCodeAt(i++);
+      if (c === 34) return text.slice(start, i);
+      if (c === 92) i++;
     }
     throw Error("Invalid JSON string");
   }
   function value(depth: number): void {
     if (depth > 256) throw Error("Core JSON nesting limit exceeded");
     whitespace();
-    const c = text[i];
-    if (c === '"') {
+    const c = text.charCodeAt(i);
+    if (c === 34) {
       stringToken();
       return;
     }
-    if (c === "{" || c === "[") {
+    if (c === 123 || c === 91) {
       i++;
       whitespace();
-      const end = c === "{" ? "}" : "]",
-        keys = c === "{" ? new Set<string>() : null;
-      if (text[i] === end) {
+      const end = c === 123 ? 125 : 93,
+        keys = c === 123 ? new Set<string>() : null;
+      if (text.charCodeAt(i) === end) {
         i++;
         return;
       }
-      while (i < text.length) {
+      while (i < len) {
         if (keys) {
           whitespace();
-          if (text[i] !== '"') throw Error("Invalid core JSON object");
-          const key = JSON.parse(stringToken());
+          if (text.charCodeAt(i) !== 34) throw Error("Invalid core JSON object");
+          const rawKey = stringToken();
+          const key = rawKey.includes("\\") ? JSON.parse(rawKey) : rawKey.slice(1, -1);
           if (keys.has(key)) throw Error("Duplicate core JSON key");
           keys.add(key);
           whitespace();
-          if (text[i++] !== ":") throw Error("Invalid core JSON object");
+          if (text.charCodeAt(i++) !== 58) throw Error("Invalid core JSON object");
         }
         value(depth + 1);
         whitespace();
-        const next = text[i++];
+        const next = text.charCodeAt(i++);
         if (next === end) return;
-        if (next !== ",") throw Error("Invalid core JSON container");
+        if (next !== 44) throw Error("Invalid core JSON container");
       }
       throw Error("Partial core JSON");
     }
     const start = i;
-    while (i < text.length && !/[\s,\]}]/.test(text[i]!)) i++;
+    while (i < len) {
+      const ch = text.charCodeAt(i);
+      if (ch === 32 || ch === 10 || ch === 13 || ch === 9 || ch === 44 || ch === 93 || ch === 125)
+        break;
+      i++;
+    }
     if (i === start) throw Error("Invalid core JSON token");
-    const s = text.slice(start, i);
-    if (/^[-0-9]/.test(s)) {
+    const first = text.charCodeAt(start);
+    if (first === 45 || (first >= 48 && first <= 57)) {
+      const s = text.slice(start, i);
       const n = Number(s);
       if (!Number.isFinite(n) || (Number.isInteger(n) && !Number.isSafeInteger(n)))
         throw Error("Cannot round-trip core JSON number");
@@ -133,7 +145,10 @@ export function parseWireJson(text: string): unknown {
   }
   value(0);
   whitespace();
-  if (i !== text.length) throw Error("Trailing core JSON");
+  if (i !== len) throw Error("Trailing core JSON");
+}
+export function parseWireJson(text: string): unknown {
+  validateWireJson(text);
   return JSON.parse(text);
 }
 export function frame(channel: number, kind: number, bytes: Uint8Array): Buffer {
@@ -226,6 +241,7 @@ export async function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Prom
 }
 class Inbox {
   items: StreamItem[] = [];
+  private head = 0;
   bytes = 0;
   ended = false;
   wake?: () => void;
@@ -233,24 +249,40 @@ class Inbox {
     if (this.ended) return;
     if (
       item.kind === "data" &&
-      (this.bytes + item.bytes.length > MAX_QUEUE || this.items.length >= 16384)
+      (this.bytes + item.bytes.length > MAX_QUEUE || this.items.length - this.head >= 16384)
     )
       throw new Error("hc viewer exceeded its receive window");
     this.items.push(item);
     this.bytes += item.kind === "data" ? item.bytes.length : 0;
     this.ended = item.kind !== "data";
-    this.wake?.();
+    const w = this.wake;
+    if (w) {
+      this.wake = undefined;
+      w();
+    }
   }
   cancel() {
     this.ended = true;
     this.items = [];
+    this.head = 0;
     this.bytes = 0;
-    this.wake?.();
+    const w = this.wake;
+    if (w) {
+      this.wake = undefined;
+      w();
+    }
   }
   async *read(): AsyncGenerator<StreamItem> {
     while (true) {
-      const item = this.items.shift();
-      if (item) {
+      if (this.head < this.items.length) {
+        const item = this.items[this.head++]!;
+        if (this.head === this.items.length) {
+          this.items.length = 0;
+          this.head = 0;
+        } else if (this.head >= 128 && this.head * 2 >= this.items.length) {
+          this.items = this.items.slice(this.head);
+          this.head = 0;
+        }
         if (item.kind === "data") this.bytes -= item.bytes.length;
         yield item;
       } else if (this.ended) return;
@@ -313,7 +345,7 @@ export class Wire {
     proc.stdout.on("close", () => this.close(this.endError()));
     proc.stdout.on("data", (data: Buffer) => {
       try {
-        this.feed(Buffer.from(data));
+        this.feed(Buffer.isBuffer(data) ? data : Buffer.from(data));
       } catch (e) {
         this.close(e);
       }
@@ -359,9 +391,10 @@ export class Wire {
     }
     this.framer.feed(b, (id, k, buf) => {
       if (id === 0) {
+        const text = buf.toString("utf8");
         let msg: Fields;
         try {
-          msg = JSON.parse(buf.toString("utf8"));
+          msg = JSON.parse(text);
         } catch {
           throw new Error("Malformed core RPC response");
         }
@@ -378,7 +411,7 @@ export class Wire {
         this.calls.delete(msg.id);
         if (!msg.error && call.method === "doc.get") {
           try {
-            parseWireJson(buf.toString("utf8"));
+            validateWireJson(text);
           } catch (e) {
             call.no(e instanceof Error ? e : new Error("Unsafe core layout JSON"));
             return;

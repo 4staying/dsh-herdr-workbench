@@ -40,10 +40,10 @@ export async function* bridge(
         const item = await it.next();
         if (item.done) break;
         const x = item.value;
-        if (x.kind === "resize") await link.resize(x.cols, x.rows);
-        else if (x.kind === "focus") await link.focus(x.active);
-        else if (x.kind === "facts") await link.facts(x.display);
-        else await link.input(Buffer.from(x.data, "base64"), x.automatic);
+        if (x.kind === "resize") link.resize(x.cols, x.rows);
+        else if (x.kind === "focus") link.focus(x.active);
+        else if (x.kind === "facts") link.facts(x.display);
+        else link.input(Buffer.from(x.data, "base64"), x.automatic);
       }
     } catch (e) {
       uploadError = e;
@@ -54,8 +54,12 @@ export async function* bridge(
     yield { kind: "ready" };
     for await (const x of link.output) {
       if (uploadError) throw uploadError;
-      if (x.kind === "data") yield { kind: "data", data: Buffer.from(x.bytes).toString("base64") };
-      else yield x;
+      if (x.kind === "data") {
+        const b = Buffer.isBuffer(x.bytes)
+          ? x.bytes
+          : Buffer.from(x.bytes.buffer, x.bytes.byteOffset, x.bytes.byteLength);
+        yield { kind: "data", data: b.toString("base64") };
+      } else yield x;
     }
     if (uploadError) throw uploadError;
   } finally {

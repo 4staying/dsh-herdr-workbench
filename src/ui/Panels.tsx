@@ -49,15 +49,23 @@ export function Launcher({
     );
     load(true);
     fail("");
-    (
-      w.api.call("programs", {}) as Promise<{
-        agents?: { key: string; name: string; run: string[] }[];
-      }>
-    )
-      .then(
-        (value) => (Array.isArray(value?.agents) && value.agents.length ? value.agents : bundled),
-        () => bundled,
-      )
+    const choicesPromise = w.cachedAgents?.length
+      ? Promise.resolve(w.cachedAgents)
+      : (
+          w.api.call("programs", {}) as Promise<{
+            agents?: { key: string; name: string; run: string[] }[];
+          }>
+        ).then(
+          (value) => {
+            if (Array.isArray(value?.agents) && value.agents.length) {
+              w.cachedAgents = value.agents;
+              return value.agents;
+            }
+            return bundled;
+          },
+          () => bundled,
+        );
+    choicesPromise
       .then((choices) =>
         w.api
           .call("installedAgents", {
@@ -144,8 +152,11 @@ export function Palette({
         return [];
       }
     });
-  const results = paletteEntries(recent, q, keys);
-  const rows = [...results.recent, ...results.groups.flatMap((g) => g.entries)];
+  const results = React.useMemo(() => paletteEntries(recent, q, keys), [recent, q, keys]);
+  const rows = React.useMemo(
+    () => [...results.recent, ...results.groups.flatMap((g) => g.entries)],
+    [results],
+  );
   const remember = (command: string) => {
     const next = [command, ...recent.filter((x) => x !== command)].slice(0, 20);
     R(next);

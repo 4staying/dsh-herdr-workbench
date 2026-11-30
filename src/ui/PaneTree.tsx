@@ -1,43 +1,57 @@
 import * as React from "react";
 import { children, isContainer, dropZone, type LayoutNode } from "../layout/index.ts";
 import { Workspace } from "../model/workspace.ts";
-export function NodeView({
+
+function containsPane(node: LayoutNode, paneId: string): boolean {
+  if (!isContainer(node)) return node.id === paneId;
+  for (const c of children(node)) {
+    if (!c.hidden && containsPane(c, paneId)) return true;
+  }
+  return false;
+}
+
+export const NodeView = React.memo(function NodeView({
   node: n,
   w,
   tab,
+  machine,
   leaf,
-  zoom,
+  zoomedPane,
   activePane,
+  hiddenByZoom = false,
 }: {
   node: LayoutNode;
   w: Workspace;
   tab: string;
-  leaf: (n: LayoutNode) => React.ReactNode;
-  zoom: boolean;
+  machine: string;
+  leaf: (n: LayoutNode, hiddenByZoom: boolean) => React.ReactNode;
+  zoomedPane: string | null;
   activePane?: string;
+  hiddenByZoom?: boolean;
 }) {
-  const [over, O] = React.useState(""),
-    [position, P] = React.useState<number | null>(null);
+  const [over, O] = React.useState("");
   const el = React.useRef<HTMLDivElement>(null);
   const vertical = n.type === "column";
   const s = n.size;
-  const style: React.CSSProperties = {
-    flex:
-      zoom && !isContainer(n)
-        ? "1 1 0"
-        : s?.px !== undefined
-          ? `0 0 ${s.px}px`
-          : `${s?.weight ?? 1} 1 0`,
-  };
-  // Containers choose their axis; a pane leaf is always a column (header over
-  // the terminal). Setting the axis on every node made the leaf a row.
-  if (isContainer(n)) style.flexDirection = vertical ? "column" : "row";
+  const isZoomActive = !!zoomedPane;
   if (n.hidden) return null;
-  if (!isContainer(n))
+  if (!isContainer(n)) {
+    const isHidden = hiddenByZoom || (isZoomActive && n.id !== zoomedPane);
+    const isZoomTarget = isZoomActive && n.id === zoomedPane;
+    const style: React.CSSProperties = isHidden
+      ? { display: "none" }
+      : {
+          flex: isZoomTarget
+            ? "1 1 0"
+            : s?.px !== undefined
+              ? `0 0 ${s.px}px`
+              : `${s?.weight ?? 1} 1 0`,
+        };
     return (
       <section
-        data-hd-node={n.id}
+        data-hd-node={isHidden ? undefined : n.id}
         data-active={activePane === n.id ? "true" : undefined}
+        data-zoom-hidden={isHidden ? "true" : undefined}
         className={`hd-node hd-leaf${over ? " hd-drop-" + over : ""}`}
         style={style}
         onDragOver={(e) => {
@@ -53,21 +67,41 @@ export function NodeView({
           e.preventDefault();
           O("");
           const edge = dropZone(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
-          if (zoom || edge === undefined || pane === n.id) return;
-          void w.commit({ type: "pane.drag", pane, target: n.id, edge }).catch((e) => w.report(e));
+          if (isZoomActive || edge === undefined || pane === n.id) return;
+          void w
+            .commit({ type: "pane.drag", pane, target: n.id, edge }, machine)
+            .catch((e) => w.report(e));
         }}
       >
-        {leaf(n)}
+        {leaf(n, isHidden)}
       </section>
     );
+  }
+  const branchHidden = hiddenByZoom || (isZoomActive && !containsPane(n, zoomedPane!));
+  const style: React.CSSProperties = branchHidden
+    ? { display: "none" }
+    : {
+        flex: isZoomActive
+          ? "1 1 0"
+          : s?.px !== undefined
+            ? `0 0 ${s.px}px`
+            : `${s?.weight ?? 1} 1 0`,
+        flexDirection: vertical ? "column" : "row",
+      };
   let list = children(n).filter((c) => !c.hidden);
   if (n.type === "stack")
     list = list.filter((c) => c === (list.find((x) => x.id === n.active) ?? list[0]));
   return (
-    <div ref={el} data-hd-node={n.id} className="hd-node hd-split" style={style}>
+    <div
+      ref={el}
+      data-hd-node={branchHidden ? undefined : n.id}
+      data-zoom-hidden={branchHidden ? "true" : undefined}
+      className="hd-node hd-split"
+      style={style}
+    >
       {list.map((c, i) => (
         <React.Fragment key={c.id || i}>
-          {i > 0 && n.resizable !== false && (
+          {i > 0 && n.resizable !== false && !isZoomActive && (
             <div
               tabIndex={0}
               role="separator"
@@ -75,38 +109,83 @@ export function NodeView({
               aria-orientation={vertical ? "horizontal" : "vertical"}
               className={"hd-divider " + (vertical ? "hd-horizontal" : "")}
               onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                P(vertical ? e.clientY : e.clientX);
-              }}
-              onPointerCancel={() => P(null)}
-              onPointerUp={(e) => {
-                if (position === null) return;
-                const delta = (vertical ? e.clientY : e.clientX) - position;
-                P(null);
-                if (Math.abs(delta) < 1) return;
-                const prevEl = e.currentTarget.previousElementSibling,
-                  nextEl = e.currentTarget.nextElementSibling;
+                const divider = e.currentTarget;
+                const prevEl = divider.previousElementSibling as HTMLElement | null;
+                const nextEl = divider.nextElementSibling as HTMLElement | null;
                 if (!prevEl || !nextEl) return;
-                const a = prevEl.getBoundingClientRect(),
-                  b = nextEl.getBoundingClientRect();
-                void w
-                  .commit({
-                    type: "pane.resize",
-                    tab,
-                    container: n.id,
-                    first: list[i - 1].id,
-                    second: c.id,
-                    firstPx: vertical ? a.height : a.width,
-                    secondPx: vertical ? b.height : b.width,
-                    deltaPx: delta,
-                  })
-                  .catch((e) => w.report(e));
+                e.preventDefault();
+                divider.setPointerCapture(e.pointerId);
+                const startPos = vertical ? e.clientY : e.clientX;
+                const aRect = prevEl.getBoundingClientRect();
+                const bRect = nextEl.getBoundingClientRect();
+                const firstPx = vertical ? aRect.height : aRect.width;
+                const secondPx = vertical ? bRect.height : bRect.width;
+                const total = firstPx + secondPx;
+                const origPrevFlex = prevEl.style.flex;
+                const origNextFlex = nextEl.style.flex;
+                const prevId = list[i - 1].id;
+                const nextId = c.id;
+                let latestDelta = 0;
+                const onMove = (ev: PointerEvent) => {
+                  latestDelta = (vertical ? ev.clientY : ev.clientX) - startPos;
+                  if (total > 48) {
+                    const nextFirst = Math.max(24, Math.min(total - 24, firstPx + latestDelta));
+                    prevEl.style.flex = `0 0 ${nextFirst}px`;
+                    nextEl.style.flex = `0 0 ${total - nextFirst}px`;
+                  }
+                };
+                const cleanup = () => {
+                  window.removeEventListener("pointermove", onMove);
+                  window.removeEventListener("pointerup", onUp);
+                  window.removeEventListener("pointercancel", onCancel);
+                };
+                const restore = () => {
+                  prevEl.style.flex = origPrevFlex;
+                  nextEl.style.flex = origNextFlex;
+                };
+                const onCancel = () => {
+                  cleanup();
+                  restore();
+                };
+                const onUp = (ev: PointerEvent) => {
+                  cleanup();
+                  const delta = (vertical ? ev.clientY : ev.clientX) - startPos;
+                  restore();
+                  if (Math.abs(delta) < 1) return;
+                  void w
+                    .commit(
+                      {
+                        type: "pane.resize",
+                        tab,
+                        container: n.id,
+                        first: prevId,
+                        second: nextId,
+                        firstPx,
+                        secondPx,
+                        deltaPx: delta,
+                      },
+                      machine,
+                    )
+                    .catch((err) => w.report(err));
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+                window.addEventListener("pointercancel", onCancel);
               }}
             />
           )}
-          <NodeView node={c} {...{ w, tab, leaf, zoom, activePane }} />
+          <NodeView
+            node={c}
+            w={w}
+            tab={tab}
+            machine={machine}
+            leaf={leaf}
+            zoomedPane={zoomedPane}
+            activePane={activePane}
+            hiddenByZoom={branchHidden}
+          />
         </React.Fragment>
       ))}
     </div>
   );
-}
+});

@@ -34,22 +34,41 @@ export class EventState {
     this.records = records;
   }
   snapshot(docs: boolean, hello: Fields = {}, machines: Fields[] = []): Snapshot {
-    const terminals = Array.from(this.records.values())
-      .filter((t) => t.state === "live")
-      .map((t) => {
-        const parent = t.parent;
-        if (typeof parent !== "string" || !parent.includes("/")) return { ...t };
-        const i = parent.indexOf("/"),
-          machine = parent.slice(0, i),
-          id = parent.slice(i + 1);
-        if (machine === hello.core?.id || machine === hello.core?.name) return { ...t, parent: id };
-        let m = machines.find((m) => m.name === machine || m.id === machine);
-        if (!m) {
-          const hosts = machines.filter((m) => m.host === machine);
-          if (hosts.length === 1) m = hosts[0];
+    let byKey: Map<string, Fields> | undefined;
+    let byUniqueHost: Map<string, Fields | null> | undefined;
+    const resolveMachine = (machine: string) => {
+      if (!machines.length) return undefined;
+      if (!byKey) {
+        byKey = new Map();
+        byUniqueHost = new Map();
+        for (const m of machines) {
+          if (typeof m.name === "string" && !byKey.has(m.name)) byKey.set(m.name, m);
+          if (typeof m.id === "string" && !byKey.has(m.id)) byKey.set(m.id, m);
+          if (typeof m.host === "string") {
+            byUniqueHost.set(m.host, byUniqueHost.has(m.host) ? null : m);
+          }
         }
-        return { ...t, parent: m?.name ? `${m.name}/${id}` : parent };
-      });
+      }
+      return byKey.get(machine) ?? byUniqueHost!.get(machine) ?? undefined;
+    };
+    const terminals: Fields[] = [];
+    for (const t of this.records.values()) {
+      if (t.state !== "live") continue;
+      const parent = t.parent;
+      if (typeof parent !== "string" || !parent.includes("/")) {
+        terminals.push({ ...t });
+        continue;
+      }
+      const i = parent.indexOf("/"),
+        machine = parent.slice(0, i),
+        id = parent.slice(i + 1);
+      if (machine === hello.core?.id || machine === hello.core?.name) {
+        terminals.push({ ...t, parent: id });
+        continue;
+      }
+      const m = resolveMachine(machine);
+      terminals.push({ ...t, parent: m?.name ? `${m.name}/${id}` : parent });
+    }
     const exited = [...this.exits].filter((a) => this.records.get(a)?.state !== "live");
     this.exits.clear();
     const machinesChanged = this.machines;
@@ -67,17 +86,27 @@ export class EventState {
     let docs = false,
       changed = false,
       start = 0;
-    const b = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    const b = Buffer.isBuffer(chunk)
+      ? chunk
+      : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     while (start < b.length) {
       const nl = b.indexOf(10, start),
         end = nl < 0 ? b.length : nl;
       this.lineBytes += end - start;
       if (this.lineBytes > 16 * 1024 * 1024 || this.pending.length > 65536)
         throw new Error("Oversized events record");
-      this.pending.push(b.subarray(start, end));
-      if (nl < 0) break;
-      const raw = Buffer.concat(this.pending).toString("utf8");
-      this.pending = [];
+      if (nl < 0) {
+        this.pending.push(b.subarray(start, end));
+        break;
+      }
+      let raw: string;
+      if (this.pending.length === 0) {
+        raw = b.toString("utf8", start, end);
+      } else {
+        this.pending.push(b.subarray(start, end));
+        raw = Buffer.concat(this.pending).toString("utf8");
+        this.pending = [];
+      }
       this.lineBytes = 0;
       start = nl + 1;
       if (!raw.trim()) continue;
@@ -167,14 +196,30 @@ export class EventState {
         break;
       case "turn":
       case "title":
+      case "keep": {
+        const nextVal = d[typ] ?? null;
+        if (prev[typ] === nextVal) return false;
+        t[typ] = nextVal;
+        break;
+      }
       case "labels":
-      case "keep":
         copy(typ);
         break;
-      case "size":
-        copy("cols", "rows");
+      case "size": {
+        const cols = d.cols ?? null,
+          rows = d.rows ?? null;
+        if (prev.cols === cols && prev.rows === rows) return false;
+        t.cols = cols;
+        t.rows = rows;
         break;
+      }
       case "foreground":
+        if (
+          prev.foreground?.cwd === d.cwd &&
+          prev.foreground?.process === d.process &&
+          prev.foreground?.pid === d.pid
+        )
+          return false;
         t.foreground = d;
         break;
       default:

@@ -1,13 +1,25 @@
 import type { Input, Method } from "./contract.ts";
 import type { SurfaceAttach, SurfacePaste } from "./surface/contracts.ts";
 export function encode(bytes: Uint8Array) {
+  if (typeof (bytes as Uint8Array & { toBase64?: () => string }).toBase64 === "function") {
+    return (bytes as Uint8Array & { toBase64: () => string }).toBase64();
+  }
   let s = "";
   for (let i = 0; i < bytes.length; i += 16384)
     s += String.fromCharCode(...bytes.subarray(i, i + 16384));
   return btoa(s);
 }
 export function decode(s: string) {
-  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array })
+    .fromBase64;
+  if (typeof fromBase64 === "function") {
+    return fromBase64(s);
+  }
+  const bin = atob(s);
+  const len = bin.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 function toError(e: unknown): Error {
   if (e instanceof Error) return e;

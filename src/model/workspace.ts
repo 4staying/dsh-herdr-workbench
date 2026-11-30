@@ -33,7 +33,24 @@ export function folderBasename(path?: string | null) {
   if (!clean) return "/";
   return clean.split(/[/\\]/).at(-1) || clean;
 }
+const pendingSaves = new Map<string, unknown>();
+let flushHandle: ReturnType<typeof setTimeout> | undefined;
+let flushHooked = false;
+function flushSaves() {
+  if (flushHandle !== undefined) {
+    clearTimeout(flushHandle);
+    flushHandle = undefined;
+  }
+  if (!pendingSaves.size) return;
+  for (const [key, value] of pendingSaves) {
+    try {
+      sessionStorage.setItem("herdr.view." + key, JSON.stringify(value));
+    } catch {}
+  }
+  pendingSaves.clear();
+}
 function load<T>(key: string, fallback: T) {
+  if (pendingSaves.has(key)) return pendingSaves.get(key) as T;
   try {
     return JSON.parse(sessionStorage.getItem("herdr.view." + key) ?? "null") ?? fallback;
   } catch {
@@ -41,9 +58,15 @@ function load<T>(key: string, fallback: T) {
   }
 }
 function save(key: string, value: unknown) {
-  try {
-    sessionStorage.setItem("herdr.view." + key, JSON.stringify(value));
-  } catch {}
+  pendingSaves.set(key, value);
+  if (!flushHooked && typeof window !== "undefined") {
+    flushHooked = true;
+    window.addEventListener("pagehide", flushSaves);
+  }
+  if (flushHandle === undefined) {
+    flushHandle = setTimeout(flushSaves, 0);
+    (flushHandle as unknown as { unref?: () => void }).unref?.();
+  }
 }
 export class Workspace {
   api: Api;
@@ -57,7 +80,14 @@ export class Workspace {
   error = "";
   message = "";
   programLookup = new Map<string, string>();
+  cachedAgents: { key: string; name: string; run: string[] }[] | null = null;
   cwdByAddress = new Map<string, string>();
+  rawByAddress = new Map<string, any>();
+  ownerByAddress = new Map<
+    string,
+    { pane: string; space: string; tab: string; spaceName: string }
+  >();
+  spaceNames = new Map<string, string>();
   stores = new Map<string, LayoutStore>();
   docs = new Map<string, LayoutDocument>();
   failures = new Map<string, string>();
@@ -66,6 +96,8 @@ export class Workspace {
   revision = 0;
   listeners = new Set<() => void>();
   busy = new Set<string>();
+  private batchDepth = 0;
+  private batchDirty = false;
   constructor(api: Api) {
     this.api = api;
   }
@@ -77,8 +109,24 @@ export class Workspace {
   };
   snapshot = () => this.revision;
   changed() {
+    if (this.batchDepth > 0) {
+      this.batchDirty = true;
+      return;
+    }
     this.revision++;
     for (const f of this.listeners) f();
+  }
+  batch<T>(fn: () => T): T {
+    this.batchDepth++;
+    try {
+      return fn();
+    } finally {
+      this.batchDepth--;
+      if (this.batchDepth === 0 && this.batchDirty) {
+        this.batchDirty = false;
+        this.changed();
+      }
+    }
   }
   report(e: unknown) {
     this.error = reason(e);
@@ -112,12 +160,36 @@ export class Workspace {
     save("screen." + m, s);
   }
   select(m: string) {
+    if (this.machine === m) return;
     this.machine = m;
     save("machine", m);
     this.changed();
   }
   view(action: ScreenAction, m = this.machine) {
-    this.setScreen(m, updateScreen(this.screen(m), this.doc(m), action));
+    const cur = this.screen(m);
+    if (action.type === "terminal.peek" && cur.peek === action.terminal) return;
+    const doc = this.doc(m);
+    if (action.type === "space.select" && cur.active === action.id) {
+      if (doc.spaces.some((sp) => sp.id === action.id)) return;
+    } else if (action.type === "tab.select") {
+      const sp = doc.spaces.find((x) => x.id === cur.active);
+      if (
+        sp &&
+        cur.spaces[sp.id] === action.id &&
+        cur.tabs[action.id]?.settled == null &&
+        sp.tabs.some((t) => t.id === action.id)
+      )
+        return;
+    } else if (action.type === "pane.focus") {
+      const sp = doc.spaces.find((x) => x.id === cur.active);
+      const tabId = sp ? cur.spaces[sp.id] : null;
+      const tv = tabId ? cur.tabs[tabId] : undefined;
+      if (sp && tabId && tv && tv.focused === action.pane && tv.settled == null) {
+        const tab = sp.tabs.find((t) => t.id === tabId);
+        if (tab && panes(tab.root).some((n) => n.id === action.pane)) return;
+      }
+    }
+    this.setScreen(m, updateScreen(cur, doc, action));
     this.changed();
   }
   accept(m: string, d: LayoutDocument, notify = true) {
@@ -145,7 +217,10 @@ export class Workspace {
     return { s, t, p, v, d };
   }
   /** Display names from the merged programs table (key and `match` aliases). */
-  setPrograms(programs: Record<string, { name?: string; match?: string[] }>) {
+  setPrograms(
+    programs: Record<string, { name?: string; match?: string[] }>,
+    agents?: { key: string; name: string; run: string[] }[],
+  ) {
     const lookup = new Map<string, string>();
     for (const [key, entry] of Object.entries(programs ?? {})) {
       if (!entry || typeof entry !== "object") continue;
@@ -155,6 +230,7 @@ export class Workspace {
         if (typeof alias === "string" && alias && !lookup.has(alias)) lookup.set(alias, name);
     }
     this.programLookup = lookup;
+    if (Array.isArray(agents) && agents.length) this.cachedAgents = agents;
     this.derive();
     this.changed();
   }
@@ -162,6 +238,15 @@ export class Workspace {
   spaceDisplayName(
     s: { id: string; name?: string; folder?: string; tabs: { root: any }[] },
     m = this.machine,
+  ) {
+    if (s.name) return s.name;
+    const cached = this.spaceNames.get(`${m}\0${s.id}`);
+    if (cached !== undefined) return cached;
+    return this.computeSpaceDisplayName(s, m);
+  }
+  private computeSpaceDisplayName(
+    s: { id: string; name?: string; folder?: string; tabs: { root: any }[] },
+    m: string,
   ) {
     if (s.name) return s.name;
     for (const t of s.tabs) {
@@ -175,18 +260,23 @@ export class Workspace {
   }
   derive() {
     const cwds = new Map<string, string>();
+    const rawMap = new Map<string, any>();
     for (const r of this.raw) {
+      rawMap.set(r.address, r);
       const c = r?.foreground?.cwd || r?.reported?.cwd || r?.cwd;
       if (typeof c === "string" && c) cwds.set(r.address, c);
     }
     this.cwdByAddress = cwds;
+    this.rawByAddress = rawMap;
     const owners = new Map<
       string,
       { pane: string; space: string; tab: string; spaceName: string }
     >();
+    const spaceNames = new Map<string, string>();
     for (const [m, doc] of this.docs)
       for (const s of doc.spaces) {
-        const displayName = this.spaceDisplayName(s, m);
+        const displayName = this.computeSpaceDisplayName(s, m);
+        spaceNames.set(`${m}\0${s.id}`, displayName);
         for (const t of s.tabs)
           for (const p of panes(t.root))
             if (p.content?.terminal)
@@ -197,6 +287,8 @@ export class Workspace {
                 spaceName: displayName,
               });
       }
+    this.ownerByAddress = owners;
+    this.spaceNames = spaceNames;
     this.terms = this.raw.map((r) => ({
       ...r,
       status: typeof r.status === "string" ? r.status : r.status?.state,
@@ -220,6 +312,7 @@ export class Workspace {
   generation = 0;
   private machinesLoaded = false;
   disconnect() {
+    flushSaves();
     this.generation++;
     this.machinesLoaded = false;
     this.pendingExits.clear();
@@ -238,11 +331,12 @@ export class Workspace {
   }
   /** Re-read shared layouts after a document event without re-running the
    * machine CLI list; `hc machine ls` is spawned only when that list can move. */
-  async refreshDocs(signal = this.live?.signal) {
+  async refreshDocs(signal = this.live?.signal, notify = true, skipLocal = false) {
     const online = this.onlineMachines();
     for (const m of this.docs.keys()) if (!online.includes(m)) this.docs.delete(m);
+    const targets = skipLocal ? online.filter((m) => m !== "") : online;
     await Promise.all(
-      online.map(async (m) => {
+      targets.map(async (m) => {
         try {
           const s = await this.store(m).refresh();
           signal?.throwIfAborted();
@@ -253,15 +347,29 @@ export class Workspace {
         }
       }),
     );
-    this.derive();
-    this.changed();
+    if (notify) {
+      this.derive();
+      this.changed();
+    }
   }
-  async refreshMachines(signal = this.live?.signal) {
+  async refreshMachines(signal = this.live?.signal, notify = true) {
+    // Start refreshing the local layout in parallel with `hc machine ls` so
+    // initial connect does not stall local workspace rendering behind CLI/SSH probes.
+    const localDoc = this.store("")
+      .refresh()
+      .then(
+        (s) => ({ ok: true as const, s }),
+        (e) => ({ ok: false as const, e }),
+      );
     const value = await this.api.call("machines", {});
     signal?.throwIfAborted();
     this.machines = value.machines;
     this.machinesLoaded = true;
-    await this.refreshDocs(signal);
+    const local = await localDoc;
+    signal?.throwIfAborted();
+    if (local.ok) this.accept("", local.s.document, false);
+    else this.failures.set("", reason(local.e));
+    await this.refreshDocs(signal, notify, true);
   }
   async connect() {
     this.disconnect();
@@ -295,8 +403,8 @@ export class Workspace {
                 .join("\n");
             if (frame.docs)
               await (frame.machines || !this.machinesLoaded
-                ? this.refreshMachines(sig)
-                : this.refreshDocs(sig));
+                ? this.refreshMachines(sig, false)
+                : this.refreshDocs(sig, false));
             sig.throwIfAborted();
             this.derive();
             await this.reconcile(frame.exited ?? [], sig, frame.docs);
@@ -403,12 +511,13 @@ export class Workspace {
       }
     }
     for (const r of this.raw) {
+      if (!r.labels?.["herdr.space"]) continue;
       const [m, local] = where(r.address);
       if (
-        !r.labels?.["herdr.space"] ||
         this.busy.has(m) ||
         !this.docs.has(m) ||
         this.failures.has(m) ||
+        this.ownerByAddress.has(r.address) ||
         paneForTerminal(this.doc(m), local)
       )
         continue;
@@ -455,7 +564,7 @@ export class Workspace {
     if (!a) return "";
     const cached = this.cwdByAddress.get(a);
     if (cached !== undefined) return cached;
-    const r = this.raw.find((t) => t.address === a);
+    const r = this.rawByAddress.get(a) ?? this.raw.find((t) => t.address === a);
     return r?.foreground?.cwd || r?.reported?.cwd || r?.cwd || "";
   }
   async lock<T>(m: string, fn: () => Promise<T>) {
@@ -559,8 +668,10 @@ export class Workspace {
         throw Error(`Terminal ${terminal} is running; layout write failed: ${reason(e)}`);
       }
       if (args.focus !== false) {
-        this.select(m);
-        this.view({ type: "pane.focus", pane: id }, m);
+        this.batch(() => {
+          this.select(m);
+          this.view({ type: "pane.focus", pane: id }, m);
+        });
       }
       return { space, tab, pane: id, terminal: qualify(local, m) };
     });
@@ -622,8 +733,10 @@ export class Workspace {
         return;
       }
       if (existing) {
-        this.select(m);
-        this.view({ type: "pane.focus", pane: existing.id }, m);
+        this.batch(() => {
+          this.select(m);
+          this.view({ type: "pane.focus", pane: existing.id }, m);
+        });
         return;
       }
       let { s, t, p } = this.selected(m);
@@ -654,9 +767,13 @@ export class Workspace {
           )
         : this.screen(m);
       const kept = await keepTerminal(this.store(m), screen, a, place, io);
-      this.accept(m, kept.document);
-      this.setScreen(m, kept.screen);
-      this.select(m);
+      this.batch(() => {
+        this.accept(m, kept.document, false);
+        this.setScreen(m, kept.screen);
+        this.derive();
+        this.select(m);
+        this.changed();
+      });
     });
   }
 }
