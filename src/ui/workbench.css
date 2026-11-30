@@ -777,16 +777,6 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   color: var(--text);
   background: var(--bg-hover);
 }
-.hd-dot {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border: 1.5px solid var(--bg-base);
-  border-radius: 50%;
-  background: var(--accent);
-}
 
 /* ---------- banners ---------- */
 .hd-error {
@@ -1046,14 +1036,6 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 .hd-region[data-region="status"] {
   border-top: 0.5px solid var(--border-faint);
   background: var(--bg-base);
-}
-
-.hd-foot-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  margin-inline-start: auto;
 }
 
 .hd-placeholder {
@@ -1591,6 +1573,16 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 }
 .hd-term-host .xterm {
   height: 100%;
+  text-spacing-trim: space-all;
+  text-autospace: no-autospace;
+  font-variant-ligatures: none;
+  font-feature-settings:
+    "chws" 0,
+    "halt" 0,
+    "palt" 0,
+    "vhal" 0,
+    "vpal" 0,
+    "kern" 0;
 }
 .hd-term-host .xterm-viewport {
   background-color: var(--bg-base) !important;
@@ -3304,50 +3296,6 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   color: var(--text-tertiary);
 }
 
-.hd-note-card {
-  padding: 12px 14px;
-  border: 0.5px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-}
-.hd-note-card + .hd-note-card {
-  margin-top: 8px;
-}
-.hd-note-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.hd-note-head h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-.hd-note-head small {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-}
-.hd-note-section {
-  margin-top: 8px;
-}
-.hd-note-section h4 {
-  margin: 0 0 4px;
-  font-size: 11.5px;
-  font-weight: 550;
-  color: var(--text-tertiary);
-}
-.hd-note-section ul {
-  margin: 0;
-  padding-inline-start: 18px;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-.hd-note-section li {
-  margin: 2px 0;
-}
-
 .hd-steps {
   margin: 0;
   padding-inline-start: 20px;
@@ -3891,7 +3839,6 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 .hd-work .hd-card-group,
 .hd-work .hd-info-card,
 .hd-work .hd-machine-card,
-.hd-work .hd-note-card,
 .hd-work .hd-folder-picker {
   border-color: var(--border-pane);
 }
@@ -3934,8 +3881,6 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 
 /* Opt circular dots and full-round pills out of DSH's global superellipse(1.5) corner-shape. */
 .hd-work .hd-state-pill::before,
-.hd-work .hd-dot,
-.hd-work .hd-foot-dot,
 .hd-work .hd-rail-dot,
 .hd-work .hd-machine-dot,
 .hd-work .hd-tab-dot,

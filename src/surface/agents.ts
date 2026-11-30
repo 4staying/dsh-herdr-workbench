@@ -196,6 +196,94 @@ export function agentGroups(
   }
   return [...groups.values()];
 }
+/**
+ * Live terminals that have no pane AND are not already nested under a placed
+ * agent root in `agentGroups`. Covers parked terminals, orphaned sub-agents,
+ * and unplaced background terminals so none can become unreachable in the UI.
+ */
+export function backgroundTerminals(
+  records: readonly SurfaceTerminal[],
+  tracked: ReadonlyMap<string, Tracked>,
+  query = "",
+): AgentRoot[] {
+  const byId = new Map(records.filter(live).map((t) => [t.address, t]));
+  const placedRoots = new Set(
+    [...byId.values()].filter((t) => t.pane && t.status).map((t) => t.address),
+  );
+  const hasPlacedAncestor = (t: SurfaceTerminal): boolean => {
+    let parent = t.parent;
+    const seen = new Set([t.address]);
+    while (parent && byId.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      if (placedRoots.has(parent)) return true;
+      parent = byId.get(parent)?.parent;
+    }
+    return false;
+  };
+  const unplaced = [...byId.values()].filter((t) => !t.pane && !hasPlacedAncestor(t));
+  if (!unplaced.length) return [];
+  const unplacedSet = new Set(unplaced.map((t) => t.address));
+  const kids = new Map<string, SurfaceTerminal[]>();
+  for (const t of unplaced) {
+    if (t.parent && t.parent !== t.address && unplacedSet.has(t.parent)) {
+      const group = kids.get(t.parent) ?? [];
+      group.push(t);
+      kids.set(t.parent, group);
+    }
+  }
+  const needle = query.trim().toLowerCase();
+  const matches = (n: AgentNode) =>
+    [n.term.address, terminalTitle(n.term), n.term.spaceName, n.term.program?.name, n.status].some(
+      (s) => s?.toLowerCase().includes(needle),
+    );
+  const emitted = new Set<string>();
+  const top: AgentRoot[] = [];
+  for (const t of unplaced) {
+    let parent = t.parent;
+    const seen = new Set([t.address]);
+    let nested = false;
+    while (parent && unplacedSet.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      nested = true;
+      parent = byId.get(parent)?.parent;
+    }
+    if (parent && seen.has(parent))
+      nested = unplaced.some((r) => seen.has(r.address) && emitted.has(r.address));
+    if (nested) continue;
+    const status = statusOf(t, tracked.get(t.address)?.seen),
+      children: AgentNode[] = [];
+    const visited = new Set([t.address]);
+    const stack = (kids.get(t.address) ?? []).map((term) => ({ term, depth: 1 })).reverse();
+    while (stack.length) {
+      const n = stack.pop()!;
+      if (visited.has(n.term.address)) continue;
+      visited.add(n.term.address);
+      children.push({ ...n, status: statusOf(n.term, tracked.get(n.term.address)?.seen) });
+      for (const child of [...(kids.get(n.term.address) ?? [])].reverse())
+        stack.push({ term: child, depth: n.depth + 1 });
+    }
+    const root: AgentRoot = {
+      term: t,
+      depth: 0,
+      status,
+      children,
+      urgency: children.reduce(
+        (p, k) => Math.max(p, k.status === "done" ? 1 : k.status ? priority[k.status] : 0),
+        status ? priority[status] : 0,
+      ),
+    };
+    emitted.add(t.address);
+    if (!needle || matches(root) || children.some(matches)) top.push(root);
+  }
+  top.sort(
+    (a, b) =>
+      b.urgency - a.urgency ||
+      (tracked.get(b.term.address)?.changed ?? 0) - (tracked.get(a.term.address)?.changed ?? 0) ||
+      (b.term.seq ?? 0) - (a.term.seq ?? 0) ||
+      a.term.address.localeCompare(b.term.address),
+  );
+  return top;
+}
 export function makeLaunch(
   machine: string | null,
   agent: KnownAgent | undefined,

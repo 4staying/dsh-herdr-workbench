@@ -192,9 +192,15 @@ function displayOf(term: Terminal): SurfaceDisplay | undefined {
     ],
   };
 }
+// Chromium 123+ enables `text-spacing-trim: normal` by default, which collapses
+// adjacent CJK fullwidth punctuation inside xterm's WidthCache (`char.repeat(32)`).
+// That under-measures punctuation width and causes xterm's DOM renderer to add
+// excess letter-spacing on every CJK punctuation mark, pushing lines past the
+// right edge where `overflow: hidden` clips them.
 export const XTERM_CSS =
   xtermCss +
-  `\n[data-scrollbars="hidden"] .xterm-scrollable-element > .scrollbar { display:none !important; }`;
+  `\n[data-scrollbars="hidden"] .xterm-scrollable-element > .scrollbar { display:none !important; }` +
+  `\n.xterm, .xterm .xterm-rows, .xterm .xterm-width-cache-measure-container { text-spacing-trim: space-all; text-autospace: no-autospace; font-variant-ligatures: none; font-feature-settings: "chws" 0, "halt" 0, "palt" 0, "vhal" 0, "vpal" 0, "kern" 0; }`;
 
 let measureCanvas: HTMLCanvasElement | undefined;
 function charWidth(fontWeight: number, fontSize: number, fontFamily: string) {

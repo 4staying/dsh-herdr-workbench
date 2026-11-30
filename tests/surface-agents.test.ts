@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   advanceAgents,
   agentGroups,
+  backgroundTerminals,
   keepSpace,
   labelForAction,
   makeLaunch,
@@ -152,4 +153,40 @@ test("first task and folder stay separate from argv; no implicit shell or client
     folder: "/tmp/文 档",
   });
   assert.throws(() => makeLaunch("other", { ...a, installed: false }, "", ""), /not installed/);
+});
+test("backgroundTerminals surfaces unplaced live terminals without duplicating nested sub-agents", () => {
+  const records: SurfaceTerminal[] = [
+    agent("mac/t1", { status: "working", space: "sp1", spaceName: "Mac" }),
+    agent("mac/t2", { parent: "mac/t1", pane: null, status: "blocked" }),
+    agent("placed-shell", { status: null }),
+    agent("child-of-shell", { parent: "placed-shell", pane: null, status: "idle" }),
+    agent("parked-agent", { pane: null, status: "working", title: "Antigravity" }),
+    agent("parked-child", { parent: "parked-agent", pane: null, status: "idle" }),
+    agent("parked-shell", { pane: null, status: null, program: { name: "zsh" } }),
+    agent("exited", { pane: null, state: "exited", status: "idle" }),
+  ];
+  const bg = backgroundTerminals(records, none);
+  assert.deepEqual(
+    bg.map((r) => [r.term.address, r.children.map((c) => c.term.address)]),
+    [
+      ["parked-agent", ["parked-child"]],
+      ["child-of-shell", []],
+      ["parked-shell", []],
+    ],
+  );
+  assert.equal(bg[0].status, "working");
+  assert.equal(bg[2].status, undefined);
+  assert.deepEqual(
+    backgroundTerminals(records, none, "antigravity").map((r) => r.term.address),
+    ["parked-agent"],
+  );
+  assert.deepEqual(
+    backgroundTerminals(records, none, "zsh").map((r) => r.term.address),
+    ["parked-shell"],
+  );
+  const cycA = agent("cycA", { pane: null, parent: "cycB", status: "idle" });
+  const cycB = agent("cycB", { pane: null, parent: "cycA", status: "idle" });
+  const cycBg = backgroundTerminals([cycA, cycB], none);
+  assert.equal(cycBg.length, 1);
+  assert.equal(cycBg[0].children.length, 1);
 });

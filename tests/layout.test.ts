@@ -413,6 +413,36 @@ test("keep/park use ordered labels→keep→CAS; keep existing focuses; failure 
   assert.equal(paneForTerminal(result.document, "sub"), undefined);
   await assert.rejects(() => keepTerminal(f.a, screen, "other/t1", "right", io), /this machine/);
 });
+test("keepTerminal creates a new space when restoring a parked terminal on a 0-space machine", async () => {
+  const f = fixture({ spaces: [{ id: "s", tabs: [newTab("a", terminalPane("p", "t1"))] }] });
+  await f.a.refresh();
+  const calls: unknown[] = [];
+  const io: TerminalPlacementIO = {
+    get: async () => ({ state: "live", name: "solo", foreground: { cwd: "/repo" } }),
+    label: async (t, l) => {
+      calls.push([t, l]);
+    },
+    keep: async (t, k) => {
+      calls.push([t, k]);
+    },
+  };
+  const parked = await parkTerminal(f.a, "t1", io);
+  assert.equal(parked.document.spaces.length, 0);
+  calls.length = 0;
+  const restored = await keepTerminal(
+    f.a,
+    reconcileScreen(createScreen(), parked.document),
+    "t1",
+    "tab",
+    io,
+  );
+  assert.equal(restored.document.spaces.length, 1);
+  assert.equal(restored.document.spaces[0].folder, "/repo");
+  assert.equal(paneForTerminal(restored.document, "t1")?.id, restored.pane);
+  assert.equal(restored.screen.active, restored.document.spaces[0].id);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], ["t1", true]);
+});
 test("adoption verifies fresh labels and keep, does not steal focus or duplicate concurrent adoptions; exit must match evidence+pair", async () => {
   const f = fixture(),
     d = (await f.a.refresh()).document,

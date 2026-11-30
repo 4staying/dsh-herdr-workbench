@@ -393,6 +393,13 @@ test("keep and park use label→keep→CAS order and never kill; explicit kill c
     [["kill", "explicit"]],
   );
   assert.deepEqual(calls[0].r.placed, ["t1", "test/t1"]);
+  // Parking the last remaining pane on a machine and restoring it creates a new space.
+  records.set("t1", { labels: { "herdr.space": "sp", "herdr.tab": "tab" }, keep: true });
+  await w.place("t1", "park");
+  assert.equal(w.doc("").spaces.length, 0);
+  await w.place("t1", "tab");
+  assert.equal(w.doc("").spaces.length, 1);
+  assert.deepEqual(terminalsOf(w.doc("")), ["t1"]);
 });
 
 test("adoption uses a fresh record check and keep before writing a labeled terminal", async () => {

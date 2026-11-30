@@ -50,6 +50,7 @@ test("empty query lists recent first, then groups in order, never excluded or du
     "window.minimize",
     "window.maximize",
     "app.update",
+    "app.whats_new",
     "app.feedback",
     "overlay.close",
     "app.palette",

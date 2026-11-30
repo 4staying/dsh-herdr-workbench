@@ -358,7 +358,6 @@ export async function act(
     case "app.palette":
     case "app.help":
     case "app.welcome":
-    case "app.whats_new":
     case "app.feedback":
       if (ui.modal() === c) ui.dismiss();
       else ui.dialog(c, a);

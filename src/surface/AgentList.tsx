@@ -9,6 +9,7 @@ import type {
 import {
   advanceAgents,
   agentGroups,
+  backgroundTerminals,
   makeLaunch,
   statusOf,
   terminalTitle,
@@ -200,6 +201,14 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
     () => (query ? agentGroups(terminals, tracked, sort, query) : baseGroups),
     [terminals, tracked, sort, query, baseGroups],
   );
+  const baseBackground = React.useMemo(
+    () => backgroundTerminals(terminals, tracked),
+    [terminals, tracked],
+  );
+  const background = React.useMemo(
+    () => (query ? backgroundTerminals(terminals, tracked, query) : baseBackground),
+    [terminals, tracked, query, baseBackground],
+  );
   const order = React.useMemo(
     () => JSON.stringify(baseGroups.flatMap((g) => g.roots.map((r) => r.term.address))),
     [baseGroups],
@@ -307,14 +316,18 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
           </summary>
           <div onClick={(e) => e.currentTarget.parentElement?.removeAttribute("open")}>
             <button onClick={() => action("peek", term)}>{t("peek")}</button>
-            <button onClick={() => action(pin ? "unpin" : "pin", term)}>
-              {pin ? t("unpin") : t("pin")}
-            </button>
-            {!!turnOf(term) && (
+            {term.pane && term.status && (
+              <button onClick={() => action(pin ? "unpin" : "pin", term)}>
+                {pin ? t("unpin") : t("pin")}
+              </button>
+            )}
+            {!!turnOf(term) && term.status && (
               <button onClick={() => action("unread", term)}>{t("markUnread")}</button>
             )}
             {term.pane ? (
-              <button onClick={() => action("park", term)}>{t("parkToSidebar")}</button>
+              term.parent && (
+                <button onClick={() => action("park", term)}>{t("parkToSidebar")}</button>
+              )
             ) : (
               <>
                 <button onClick={() => action("keep", term)}>{t("keepToTab")}</button>
@@ -340,7 +353,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
     );
   }
 
-  const totalCount = baseGroups.reduce((n, g) => n + g.roots.length, 0);
+  const totalCount = baseGroups.reduce((n, g) => n + g.roots.length, 0) + baseBackground.length;
 
   return (
     <section
@@ -438,7 +451,7 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
               {error}
             </div>
           )}
-          {!groups.length && (
+          {!groups.length && !background.length && (
             <div className="hd-agent-empty">
               <span>{query ? t("noMatchingAgents") : t("noActiveAgents")}</span>
             </div>
@@ -477,6 +490,34 @@ export const AgentList = React.memo(function AgentList(props: AgentListProps) {
                 </div>
               );
             })}
+            {background.length > 0 && (
+              <div key="background" className="hd-agent-group" data-group="background">
+                <button
+                  type="button"
+                  className="hd-agent-group-head"
+                  aria-expanded={!folded.has("background")}
+                  onClick={() => toggle("background")}
+                >
+                  {folded.has("background") ? (
+                    <IconChevronRight size={11} />
+                  ) : (
+                    <IconChevronDown size={11} />
+                  )}
+                  <span>{t("backgroundGroup")}</span>
+                  <small>{background.length}</small>
+                </button>
+                {!folded.has("background") &&
+                  background.map((root) => (
+                    <React.Fragment key={root.term.address}>
+                      {row(root, root.children.length, `bg:${root.term.address}`, false)}
+                      {!folded.has(`bg:${root.term.address}`) &&
+                        root.children.map((k) =>
+                          row(k, 0, `bg:${root.term.address}:${k.term.address}`, false),
+                        )}
+                    </React.Fragment>
+                  ))}
+              </div>
+            )}
           </div>
         </>
       )}

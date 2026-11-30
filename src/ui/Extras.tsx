@@ -1,8 +1,7 @@
 import * as React from "react";
 import bundleMeta from "../../bundle/package.json" with { type: "json" };
-import { useT, type MessageKey } from "../i18n.ts";
+import { useT } from "../i18n.ts";
 import { helpRows } from "../model/help.ts";
-import type { NoteVersion } from "../model/notes.ts";
 import type { Keymap } from "../model/keymap.ts";
 import { commandLabel, sectionLabel } from "../model/labels.ts";
 import { DSH_RESERVED_STROKES } from "../model/palette.ts";
@@ -342,53 +341,6 @@ export function KeyHelp({ keys }: { keys: Keymap }) {
           </section>
         ))}
       </div>
-    </div>
-  );
-}
-
-const NOTE_SECTIONS = new Set(["Added", "Fixed", "Changed", "Removed", "Security"]);
-
-export function Notes({ versions }: { versions: readonly NoteVersion[] }) {
-  const t = useT();
-  if (!versions.length) return <p className="hd-empty-inline">{t("noBundledNotes")}</p>;
-  return (
-    <div className="hd-scroll-list hd-notes">
-      {versions.map((version) => (
-        <article key={version.version} className="hd-note-card">
-          <div className="hd-note-head">
-            <h3>v{version.version}</h3>
-            {version.date && <small>{version.date}</small>}
-            {version.spotlight && (
-              <span className="hd-badge hd-badge-accent">{t("spotlight")}</span>
-            )}
-          </div>
-          {!version.sections.length && <p className="hd-muted">{t("noVersionItems")}</p>}
-          {version.sections.map((section) => (
-            <section key={section.name} className="hd-note-section">
-              <h4>
-                {NOTE_SECTIONS.has(section.name)
-                  ? t(`notes.${section.name}` as MessageKey)
-                  : section.name}
-              </h4>
-              <ul>
-                {section.bullets.map((bullet, index) => (
-                  <li key={index}>
-                    {bullet.headline ? (
-                      <>
-                        <strong>{bullet.headline}</strong>
-                        {bullet.text ? ` ${bullet.text}` : ""}
-                      </>
-                    ) : (
-                      bullet.text
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </article>
-      ))}
-      <p className="hd-desc">{t("notesFooter")}</p>
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import * as React from "react";
-import releaseNotes from "../assets/herdr/CHANGELOG.md";
 import doneSound from "../assets/herdr/sounds/done.mp3";
 import requestSound from "../assets/herdr/sounds/request.mp3";
 import bundledPrograms from "../assets/herdr/programs.json";
@@ -26,7 +25,6 @@ import {
 } from "../layout/index.ts";
 import { act, type Args, type Controls } from "../model/actions.ts";
 import { expandBinding, resolveKey } from "../model/keymap.ts";
-import { parseNotes, unseenNotes } from "../model/notes.ts";
 import { cleanPrefs, defaults, WORKBENCH_THEMES, type Prefs } from "../model/prefs.ts";
 import { dismissToast, enqueueToast, type Toast } from "../model/toast.ts";
 import { Workspace, where } from "../model/workspace.ts";
@@ -35,6 +33,7 @@ import {
   PeekBar,
   TerminalPane,
   XTERM_CSS,
+  backgroundTerminals,
   priority,
   statusOf,
   terminalTitle,
@@ -42,7 +41,7 @@ import {
   type AgentAction,
   type TerminalDispatch,
 } from "../surface/index.ts";
-import { Feedback, KeyHelp, Notes, Picker, Welcome } from "./Extras.tsx";
+import { Feedback, KeyHelp, Picker, Welcome } from "./Extras.tsx";
 import {
   IconAlert,
   IconChevronDown,
@@ -171,10 +170,6 @@ export function Workbench({
   const w = React.useMemo(() => new Workspace(api), [api]);
   React.useSyncExternalStore(w.subscribe, w.snapshot);
   const [id] = React.useState(() => crypto.randomUUID());
-  const notes = React.useMemo(() => parseNotes(releaseNotes), []);
-  const [seenNotes, setSeenNotes] = React.useState<string>(() => stored("notes.seen", ""));
-  const latestNote = notes[0]?.version;
-  const hasUnseenNotes = unseenNotes(notes, seenNotes || undefined).length > 0;
   const root = React.useRef<HTMLElement>(null);
   const [modal, M] = React.useState(""),
     [detail, D] = React.useState<Args>({}),
@@ -410,10 +405,6 @@ export function Workbench({
   const peek = v.peek ? termIndex.byAddress.get(v.peek) : undefined;
   const zoom = tab ? v.tabs[tab.id]?.zoomed : null;
   const popup = (name: string, args: Args = {}) => {
-    if (name === "app.whats_new" && latestNote) {
-      persist("notes.seen", latestNote);
-      setSeenNotes(latestNote);
-    }
     M(name);
     D(args);
   };
@@ -1293,33 +1284,51 @@ export function Workbench({
 
   const picker =
     modal === "picker"
-      ? [...w.docs].flatMap(([machine, doc]: any) =>
-          doc.spaces.flatMap((space: any) =>
-            space.tabs.map((item: any, index: number) => {
-              const addrs = panes(item.root)
-                .map((n) => n.content?.terminal)
-                .filter(Boolean) as string[];
-              const extra = [
-                addrs.length > 1 ? t("pickerPanesCount", { count: addrs.length }) : addrs[0],
-                space.tabs.length > 1 ? `#${index + 1}` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ");
+      ? [
+          ...[...w.docs].flatMap(([machine, doc]: any) =>
+            doc.spaces.flatMap((space: any) =>
+              space.tabs.map((item: any, index: number) => {
+                const addrs = panes(item.root)
+                  .map((n) => n.content?.terminal)
+                  .filter(Boolean) as string[];
+                const extra = [
+                  addrs.length > 1 ? t("pickerPanesCount", { count: addrs.length }) : addrs[0],
+                  space.tabs.length > 1 ? `#${index + 1}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return {
+                  id: qualify(item.id, machine),
+                  label: tabDisplayTitle(item, index, machine),
+                  hint: `${machine || t("local")} / ${spaceName(space, machine)}${extra ? ` · ${extra}` : ""}`,
+                  status: tabStatus(item.id, machine),
+                  active: machine === m && space.id === s?.id && item.id === tab?.id,
+                  run: () => {
+                    w.select(machine);
+                    w.view({ type: "tab.select", id: item.id });
+                    M("");
+                  },
+                };
+              }),
+            ),
+          ),
+          ...backgroundTerminals(w.terms, tracked).flatMap((root) =>
+            [root, ...root.children].map((n) => {
+              const [machine] = where(n.term.address);
               return {
-                id: qualify(item.id, machine),
-                label: tabDisplayTitle(item, index, machine),
-                hint: `${machine || t("local")} / ${spaceName(space, machine)}${extra ? ` · ${extra}` : ""}`,
-                status: tabStatus(item.id, machine),
-                active: machine === m && space.id === s?.id && item.id === tab?.id,
+                id: `bg:${n.term.address}`,
+                label: terminalTitle(n.term),
+                hint: `${t("pickerBackgroundHint", { machine: machine || t("local") })} · ${n.term.address}`,
+                status: n.status ?? null,
+                active: peek?.address === n.term.address,
                 run: () => {
-                  w.select(machine);
-                  w.view({ type: "tab.select", id: item.id });
+                  fire("terminal.peek", { terminal: n.term.address });
                   M("");
                 },
               };
             }),
           ),
-        )
+        ]
       : [];
 
   const composition = React.useMemo(() => renderChrome(chrome), [chrome]);
@@ -1381,10 +1390,7 @@ export function Workbench({
   const modalSize =
     modal === "menu" || modal === "space-menu" || modal === "tab-menu"
       ? "sm"
-      : modal === "app.settings" ||
-          modal === "machines" ||
-          modal === "app.help" ||
-          modal === "app.whats_new"
+      : modal === "app.settings" || modal === "machines" || modal === "app.help"
         ? "lg"
         : "md";
 
@@ -1530,13 +1536,6 @@ export function Workbench({
               onClick={() => popup("app.settings")}
             >
               <IconGear size={15} />
-              {hasUnseenNotes && (
-                <span
-                  className="hd-dot"
-                  title={t("unseenNotesHint")}
-                  aria-label={t("unseenNotesHint")}
-                />
-              )}
             </button>
           </div>
         </header>
@@ -1744,7 +1743,9 @@ export function Workbench({
                 terminal={peek}
                 onAction={action}
                 onClose={() => w.view({ type: "terminal.peek", terminal: null })}
-                canKeep={w.doc(where(peek.address)[0]).spaces.length > 0}
+                canKeep={
+                  w.docs.has(where(peek.address)[0]) && !w.failures.has(where(peek.address)[0])
+                }
               />
               {terminal(peek.address, undefined, true)}
             </div>
@@ -1788,7 +1789,6 @@ export function Workbench({
                 picker: t("modal.picker"),
                 menu: t("modal.pane", { target: String(detail.address || detail.pane) }),
                 "app.welcome": t("modal.welcome"),
-                "app.whats_new": t("modal.whatsNew"),
                 "app.help": t("modal.help"),
                 "app.feedback": t("modal.feedback"),
                 updates: t("modal.updates"),
@@ -1816,10 +1816,6 @@ export function Workbench({
                   onRefreshCore={refreshCoreNow}
                 />
                 <footer className="hd-settings-footer">
-                  <button className="hd-ghost" onClick={() => popup("app.whats_new")}>
-                    {t("releaseNotes")}
-                    {hasUnseenNotes && <span className="hd-foot-dot" />}
-                  </button>
                   <button className="hd-ghost" onClick={() => popup("updates")}>
                     {t("checkUpdates")}
                   </button>
@@ -1851,7 +1847,13 @@ export function Workbench({
                 [t("splitDown"), "pane.split", { pane: detail.pane, direction: "down" }],
                 [t("zoomOrRestore"), "pane.zoom", { pane: detail.pane }],
                 [t("rename"), "pane.rename", { pane: detail.pane }],
-                [t("parkKeepRunning"), "terminal.park", { terminal: detail.address }],
+                ...(detail.address && termIndex.byAddress.get(detail.address)?.parent
+                  ? ([[t("parkKeepRunning"), "terminal.park", { terminal: detail.address }]] as [
+                      string,
+                      string,
+                      Args?,
+                    ][])
+                  : []),
                 [t("closeAndKill"), "pane.close", { pane: detail.pane }],
               ])
             ) : modal === "space-menu" || modal === "tab-menu" ? (
@@ -1886,8 +1888,6 @@ export function Workbench({
                 layout={chrome.name}
                 core={w.hello?.version}
               />
-            ) : modal === "app.whats_new" ? (
-              <Notes versions={notes} />
             ) : (
               <Welcome
                 connected={online}

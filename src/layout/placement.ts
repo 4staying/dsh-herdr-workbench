@@ -1,4 +1,4 @@
-import { freshId, object, paneForTerminal, requireThat } from "./document.ts";
+import { freshId, newTab, object, paneForTerminal, requireThat, terminalPane } from "./document.ts";
 import { applyLayout } from "./actions.ts";
 import { activeSpace, activeTab, updateScreen } from "./screen.ts";
 import type { ScreenState } from "./screen.ts";
@@ -114,38 +114,49 @@ export async function keepTerminal(
         screen: updateScreen(screen, doc, { type: "pane.focus", pane: existing.id }),
       };
     const sp = activeSpace(screen, doc);
-    requireThat(sp, "No space to keep the terminal in");
-    const oldTab = activeTab(screen, doc),
+    const oldTab = sp ? activeTab(screen, doc) : undefined,
       target =
-        place === "tab" ? undefined : (oldTab && screen.tabs[oldTab.id]?.focused) || undefined;
-    const tab = target ? oldTab!.id : freshId("tb"),
+        !sp || place === "tab"
+          ? undefined
+          : (oldTab && screen.tabs[oldTab.id]?.focused) || undefined;
+    const spaceId = sp ? sp.id : freshId("s"),
+      tab = target ? oldTab!.id : freshId("tb"),
       pane = freshId("p");
     const record = await io.get(terminal);
     guard(io);
     requireThat(object(record) && record.state === "live", `No running terminal ${terminal}`);
-    await io.label(terminal, { "herdr.space": sp.id, "herdr.tab": tab });
+    await io.label(terminal, { "herdr.space": spaceId, "herdr.tab": tab });
     guard(io);
     await io.keep(terminal, true);
     guard(io);
+    const name =
+      typeof record.name === "string" && record.name
+        ? record.name
+        : object(record.report) && typeof record.report.app === "string"
+          ? record.report.app
+          : terminal;
     let result;
     try {
       result = await store.commit(
-        {
-          type: "terminal.keep",
-          terminal,
-          space: sp.id,
-          tab,
-          pane,
-          target,
-          direction: place === "right" ? "right" : "down",
-          name:
-            typeof record.name === "string" && record.name
-              ? record.name
-              : object(record.report) && typeof record.report.app === "string"
-                ? record.report.app
-                : terminal,
-          after: oldTab?.id,
-        },
+        sp
+          ? {
+              type: "terminal.keep",
+              terminal,
+              space: spaceId,
+              tab,
+              pane,
+              target,
+              direction: place === "right" ? "right" : "down",
+              name,
+              after: oldTab?.id,
+            }
+          : {
+              type: "space.new",
+              id: spaceId,
+              name: "",
+              folder: cwd(record),
+              tab: newTab(tab, terminalPane(pane, terminal), name),
+            },
         io.current,
       );
     } catch (e) {
@@ -154,7 +165,7 @@ export async function keepTerminal(
       if (
         (io.current?.() ?? true) &&
         store.current &&
-        !store.current.document.spaces.some((s) => s.id === sp.id) &&
+        !store.current.document.spaces.some((s) => s.id === spaceId) &&
         !paneForTerminal(store.current.document, terminal)
       ) {
         await io.label(terminal, { "herdr.space": "", "herdr.tab": "" });

@@ -646,12 +646,13 @@ export class Workspace {
           parent = this.raw.find((r) => r.address === parent)?.parent;
         }
       }
-      if (!s) throw Error("No space on the terminal’s machine");
-      const screen = updateScreen(
-        this.screen(m),
-        d,
-        p ? { type: "pane.focus", pane: p.id } : { type: "space.select", id: s.id },
-      );
+      const screen = s
+        ? updateScreen(
+            this.screen(m),
+            d,
+            p ? { type: "pane.focus", pane: p.id } : { type: "space.select", id: s.id },
+          )
+        : this.screen(m);
       const kept = await keepTerminal(this.store(m), screen, a, place, io);
       this.accept(m, kept.document);
       this.setScreen(m, kept.screen);

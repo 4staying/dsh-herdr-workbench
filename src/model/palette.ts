@@ -20,6 +20,7 @@ export const EXCLUDED = new Set([
   "window.minimize",
   "window.maximize",
   "app.update",
+  "app.whats_new",
   "app.feedback",
   "overlay.close",
   "app.palette",

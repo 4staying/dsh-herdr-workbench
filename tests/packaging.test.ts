@@ -46,6 +46,10 @@ test("client bundle is a self-contained lazy CJS factory exporting the plugin", 
     "namespace injection is absent",
   );
   assert.ok(!source.includes("uiProbe"), "removed probe method is still referenced");
+  assert.ok(
+    source.includes("text-spacing-trim: space-all"),
+    "client bundle must disable Chromium CJK punctuation trimming inside xterm",
+  );
 });
 
 test("display metadata, icon and licenses are present and valid", async () => {
