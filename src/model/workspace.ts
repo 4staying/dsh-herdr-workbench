@@ -328,10 +328,40 @@ export class Workspace {
   }
   generation = 0;
   private machinesLoaded = false;
+  private machinesPending = false;
+  exportWarmSnapshot() {
+    return {
+      hello: this.hello,
+      machines: this.machines,
+      raw: this.raw,
+      docs: new Map(this.docs),
+      programLookup: new Map(this.programLookup),
+      cachedAgents: this.cachedAgents,
+    };
+  }
+  hydrateWarmSnapshot(snap: {
+    hello: any;
+    machines: any[];
+    raw: any[];
+    docs: Map<string, LayoutDocument>;
+    programLookup: Map<string, string>;
+    cachedAgents: { key: string; name: string; run: string[] }[] | null;
+  }) {
+    this.hello = snap.hello;
+    this.machines = snap.machines;
+    this.raw = snap.raw;
+    this.programLookup = new Map(snap.programLookup);
+    this.cachedAgents = snap.cachedAgents;
+    for (const [m, doc] of snap.docs) {
+      this.accept(m, doc, false);
+    }
+    this.derive();
+  }
   disconnect() {
     flushSaves();
     this.generation++;
     this.machinesLoaded = false;
+    this.machinesPending = false;
     this.pendingExits.clear();
     this.failures.clear();
     this.live?.abort();
@@ -395,8 +425,68 @@ export class Workspace {
     else this.failures.set("", reason(local.e));
     await this.refreshDocs(signal, notify, true);
   }
+  private scheduleMachinesRefresh(signal: AbortSignal, gen: number) {
+    this.machinesPending = true;
+    void (async () => {
+      try {
+        const value = await this.api.call("machines", {});
+        if (signal.aborted || gen !== this.generation) return;
+        this.machines = value.machines;
+        this.machinesLoaded = true;
+        this.machinesPending = false;
+        const online = this.onlineMachines();
+        for (const m of this.docs.keys()) {
+          if (!online.includes(m)) {
+            this.docs.delete(m);
+            this.docsVersion++;
+            this.layoutRevision++;
+          }
+        }
+        const missing = online.filter((m) => m !== "" && !this.docs.has(m));
+        if (missing.length > 0) {
+          await Promise.all(
+            missing.map(async (m) => {
+              try {
+                const s = await this.store(m).refresh();
+                signal.throwIfAborted();
+                this.accept(m, s.document, false);
+              } catch (e) {
+                if (signal.aborted) return;
+                this.failures.set(m, reason(e));
+              }
+            }),
+          );
+        }
+        if (signal.aborted || gen !== this.generation) return;
+        this.derive();
+        this.changed();
+        void this.reconcile([], signal, true).catch(() => {});
+      } catch (e) {
+        if (gen === this.generation) this.machinesPending = false;
+        if (signal.aborted || gen !== this.generation) return;
+        this.report(e);
+      }
+    })();
+  }
+  private async refreshPriorityDocs(signal: AbortSignal) {
+    const targets = this.machine ? ["", this.machine] : [""];
+    await Promise.all(
+      targets.map(async (m) => {
+        try {
+          const s = await this.store(m).refresh();
+          signal.throwIfAborted();
+          this.accept(m, s.document, false);
+        } catch (e) {
+          if (signal.aborted) return;
+          // If a previously selected remote machine is currently unreachable, keep local
+          // usable while `machines` finishes probing in the background.
+          if (m === "" || this.machinesLoaded) this.failures.set(m, reason(e));
+        }
+      }),
+    );
+  }
   async connect() {
-    this.disconnect();
+    if (this.live || this.phase !== "off") this.disconnect();
     const life = new AbortController();
     this.live = life;
     const sig = life.signal;
@@ -404,7 +494,9 @@ export class Workspace {
       everOnline = false,
       failures = 0;
     while (!sig.aborted) {
-      this.generation++;
+      const gen = ++this.generation;
+      this.machinesLoaded = false;
+      this.machinesPending = false;
       this.phase = "connecting";
       this.changed();
       try {
@@ -425,14 +517,20 @@ export class Workspace {
               this.error = frame.launchErrors
                 .map((e: any) => `${e.terminal}: ${e.message}`)
                 .join("\n");
-            if (frame.docs)
-              await (frame.machines || !this.machinesLoaded
-                ? this.refreshMachines(sig, false)
-                : this.refreshDocs(sig, false));
+            if (frame.docs) {
+              if (frame.machines || (!this.machinesLoaded && !this.machinesPending)) {
+                // Progressive boot: render the local/active workspace immediately without
+                // blocking behind `hc machine ls` CLI or remote SSH `doc.get` round-trips.
+                this.scheduleMachinesRefresh(sig, gen);
+                await this.refreshPriorityDocs(sig);
+              } else {
+                await this.refreshDocs(sig, false);
+              }
+            }
             sig.throwIfAborted();
             this.derive();
-            await this.reconcile(frame.exited ?? [], sig, frame.docs);
             this.changed();
+            void this.reconcile(frame.exited ?? [], sig, frame.docs).catch(() => {});
           }
           if (!sig.aborted) throw Error("Event connection closed");
         } finally {
@@ -506,8 +604,14 @@ export class Workspace {
                 if (!live.has(address)) this.pendingExits.add(address);
               }
             }
+    const candidates: Array<{
+      addr: string;
+      m: string;
+      local: string;
+      paneId: string;
+      io: ReturnType<Workspace["placement"]>;
+    }> = [];
     for (const addr of [...this.pendingExits]) {
-      signal.throwIfAborted();
       const [m, local] = where(addr);
       if (this.busy.has(m) || this.failures.has(m)) continue;
       const p = paneForTerminal(this.doc(m), local);
@@ -515,21 +619,33 @@ export class Workspace {
         this.pendingExits.delete(addr);
         continue;
       }
-      const io = this.placement(m, signal);
-      let evidence;
-      try {
-        const r = await io.get(local);
-        evidence = { source: "record" as const, reason: r.reason };
-      } catch (e) {
-        const kind = (e as any)?.details?.kind;
-        if (kind !== "not_found") continue;
-        evidence = { source: "lookup-error" as const, kind };
-      }
+      candidates.push({ addr, m, local, paneId: p.id, io: this.placement(m, signal) });
+    }
+    const probed = await Promise.all(
+      candidates.map(async (item) => {
+        try {
+          const r = await item.io.get(item.local);
+          return { ...item, evidence: { source: "record" as const, reason: r.reason } };
+        } catch (e) {
+          const kind = (e as any)?.details?.kind;
+          if (kind !== "not_found") return null;
+          return { ...item, evidence: { source: "lookup-error" as const, kind } };
+        }
+      }),
+    );
+    for (const item of probed) {
+      if (!item) continue;
       signal.throwIfAborted();
       try {
-        const result = await pruneExited(this.store(m), p.id, local, evidence, io.current);
-        if (result) this.accept(m, result.document);
-        this.pendingExits.delete(addr);
+        const result = await pruneExited(
+          this.store(item.m),
+          item.paneId,
+          item.local,
+          item.evidence,
+          item.io.current,
+        );
+        if (result) this.accept(item.m, result.document);
+        this.pendingExits.delete(item.addr);
       } catch (e) {
         this.report(e);
       }

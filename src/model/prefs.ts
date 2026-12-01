@@ -1,14 +1,17 @@
 import { defaultKeys, parseKeys, type Keymap } from "./keymap.ts";
+import type { TouchBarMode } from "./touch-input.ts";
 import type { TerminalSettings, WorkbenchTheme } from "../surface/contracts.ts";
-export type { WorkbenchTheme };
+export type { WorkbenchTheme, TouchBarMode };
 export const WORKBENCH_THEMES: readonly WorkbenchTheme[] = [
   "soft-dark",
   "warm-dark",
   "paper-light",
   "follow-dsh",
 ];
+export const TOUCH_BAR_MODES: readonly TouchBarMode[] = ["auto", "on", "off"];
 export interface Prefs extends TerminalSettings {
   theme: WorkbenchTheme;
+  touchBar: TouchBarMode;
   zoom: number;
   alerts: boolean;
   sounds: boolean;
@@ -31,6 +34,11 @@ export function cleanPrefs(raw: unknown): Prefs {
     (WORKBENCH_THEMES as readonly string[]).includes(source.theme)
   )
     out.theme = source.theme as WorkbenchTheme;
+  if (
+    typeof source.touchBar === "string" &&
+    (TOUCH_BAR_MODES as readonly string[]).includes(source.touchBar)
+  )
+    out.touchBar = source.touchBar as TouchBarMode;
   num("zoom", 0.5, 3);
   num("fontSize", 7, 60);
   num("lineHeight", 1, 2);
@@ -60,6 +68,7 @@ export function cleanPrefs(raw: unknown): Prefs {
 }
 export const defaults = (): Prefs => ({
   theme: "soft-dark",
+  touchBar: "auto",
   zoom: 1,
   alerts: false,
   sounds: true,

@@ -10,7 +10,8 @@ import { act, type Controls } from "../src/model/actions.ts";
 import { newTab, terminalPane } from "../src/layout/document.ts";
 import { listBinaries } from "../src/host/discovery.ts";
 import { externalUrl, terminalLinks } from "../src/surface/terminal-tools.ts";
-import { fixture, chunk } from "./host-fixture.ts";
+import { HerdrHost } from "../src/host/index.ts";
+import { fixture, chunk, Peer } from "./host-fixture.ts";
 
 test("KittyFramer keeps ordinary ANSI bursts as a single zero-split frame", () => {
   const f = new KittyFramer();
@@ -439,4 +440,125 @@ test("externalUrl and terminalLinks fast-path handle plain words, URLs, and bala
       ["path", "/tmp/file.txt"],
     ],
   );
+});
+
+test("Workspace.connect renders local workspace immediately without blocking on slow machines CLI", async () => {
+  let releaseMachines!: () => void;
+  const machinesGate = new Promise<void>((r) => {
+    releaseMachines = r;
+  });
+  let releaseStream!: () => void;
+  const streamEnd = new Promise<void>((r) => {
+    releaseStream = r;
+  });
+  const localDoc = {
+    spaces: [
+      { id: "s1", name: "local", folder: "/work", tabs: [newTab("t1", terminalPane("p1", "a1"))] },
+    ],
+  };
+  const remoteDoc = {
+    spaces: [
+      {
+        id: "rs1",
+        name: "rem",
+        folder: "/remote",
+        tabs: [newTab("rt1", terminalPane("rp1", "ra1"))],
+      },
+    ],
+  };
+  const api = {
+    async call(method: string, req: any) {
+      if (method === "hello") return { version: "0.1.22", generation: 1 };
+      if (method === "machines") {
+        await machinesGate;
+        return { machines: [{ name: "dev", state: "connected" }] };
+      }
+      if (method === "docGet") {
+        return { version: 1, value: req.machine === "dev" ? remoteDoc : localDoc };
+      }
+      return {};
+    },
+    async stream(_name: string, _args: unknown, sig?: AbortSignal) {
+      sig?.addEventListener("abort", releaseStream, { once: true });
+      return {
+        dispose() {
+          releaseStream();
+        },
+        async *[Symbol.asyncIterator]() {
+          yield {
+            terminals: [{ address: "a1", state: "live" }],
+            docs: true,
+            machines: true,
+            exited: [],
+          };
+          await streamEnd;
+        },
+      };
+    },
+  } as any;
+
+  const w = new Workspace(api);
+  const ready = new Promise<void>((resolve) => {
+    const unsub = w.subscribe(() => {
+      if (w.phase === "online" && w.docs.has("")) {
+        unsub();
+        resolve();
+      }
+    });
+  });
+  const run = w.connect();
+  await ready;
+  // Local workspace is online and rendered while `hc machine ls` is still blocked!
+  assert.equal(w.phase, "online");
+  assert.equal(w.docs.get("")?.spaces[0]?.name, "local");
+  assert.equal(w.docs.has("dev"), false);
+
+  // Once `machines` resolves in the background, remote machine layout populates smoothly.
+  const remoteReady = new Promise<void>((resolve) => {
+    const unsub = w.subscribe(() => {
+      if (w.docs.has("dev")) {
+        unsub();
+        resolve();
+      }
+    });
+  });
+  releaseMachines();
+  await remoteReady;
+  assert.equal(w.machines.length, 1);
+  assert.equal(w.docs.get("dev")?.spaces[0]?.name, "rem");
+
+  // Warm snapshot round-trip preserves docs/machines/raw across panel remounts.
+  const snap = w.exportWarmSnapshot();
+  const w2 = new Workspace(api);
+  w2.hydrateWarmSnapshot(snap);
+  assert.equal(w2.docs.get("")?.spaces[0]?.name, "local");
+  assert.equal(w2.docs.get("dev")?.spaces[0]?.name, "rem");
+  assert.equal(w2.machines.length, 1);
+
+  w.disconnect();
+  await run;
+});
+
+test("HerdrHost honors configured idleMs to keep hc connect warm across quick panel switches", async () => {
+  let starts = 0;
+  const peers: Peer[] = [];
+  const host = new HerdrHost({
+    idleMs: 300,
+    connect: () => {
+      starts++;
+      const p = new Peer(() => {});
+      peers.push(p);
+      return p;
+    },
+  });
+  await host.hello();
+  assert.equal(starts, 1);
+  // After 80ms (< 300ms), wire stays warm and second hello reuses the same child.
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(peers[0]!.stopped, 0);
+  await host.hello();
+  assert.equal(starts, 1);
+  // Explicit dispose closes immediately without waiting for idleMs.
+  host.dispose();
+  assert.equal(peers[0]!.stopped, 1);
 });

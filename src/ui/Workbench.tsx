@@ -31,6 +31,14 @@ import { act, type Args, type Controls } from "../model/actions.ts";
 import { expandBinding, resolveKey } from "../model/keymap.ts";
 import { cleanPrefs, defaults, WORKBENCH_THEMES, type Prefs } from "../model/prefs.ts";
 import {
+  applyStickyToTypedText,
+  consumeOneShotModifiers,
+  hasActiveSticky,
+  INITIAL_STICKY_MODIFIERS,
+  shouldShowTouchDock,
+  type StickyModifiers,
+} from "../model/touch-input.ts";
+import {
   dismissToast,
   enqueueToast,
   pruneToasts,
@@ -52,6 +60,7 @@ import {
   type AgentAction,
   type TerminalDispatch,
 } from "../surface/index.ts";
+import { quotePaths } from "../surface/terminal-tools.ts";
 import { Feedback, KeyHelp, Picker, Welcome } from "./Extras.tsx";
 import {
   IconAlert,
@@ -63,6 +72,7 @@ import {
   IconFolder,
   IconGear,
   IconGrip,
+  IconKeyboard,
   IconLayers,
   IconMaximize,
   IconMinimize,
@@ -84,6 +94,7 @@ import {
 import { Modal, Prompt } from "./Modal.tsx";
 import { NodeView } from "./PaneTree.tsx";
 import { Launcher, Machines, Palette, Settings, Updates } from "./Panels.tsx";
+import { TouchDock } from "./TouchDock.tsx";
 import css from "./workbench.css";
 
 const pendingLocalSaves = new Map<string, unknown>();
@@ -215,8 +226,25 @@ function hasRegionKind(r: ChromeRegion | null, kind: string): boolean {
   return r.children.some((c) => hasRegionKind(c, kind));
 }
 
+const WORKBENCH_STYLE_TEXT = css + "\n" + XTERM_CSS;
+const WORKBENCH_STYLE_ID = "hd-workbench-styles";
+const warmSnapshots = new WeakMap<Api, ReturnType<Workspace["exportWarmSnapshot"]>>();
+
 const WorkbenchStyles = React.memo(function WorkbenchStyles() {
-  return <style>{css + "\n" + XTERM_CSS}</style>;
+  React.useLayoutEffect(() => {
+    if (typeof document === "undefined" || !document.head) return;
+    let el = document.getElementById(WORKBENCH_STYLE_ID) as HTMLStyleElement | null;
+    if (!el) {
+      el = document.createElement("style");
+      el.id = WORKBENCH_STYLE_ID;
+      el.textContent = WORKBENCH_STYLE_TEXT;
+      document.head.appendChild(el);
+    } else if (el.textContent !== WORKBENCH_STYLE_TEXT) {
+      el.textContent = WORKBENCH_STYLE_TEXT;
+    }
+  }, []);
+  if (typeof document !== "undefined" && document.head) return null;
+  return <style>{WORKBENCH_STYLE_TEXT}</style>;
 });
 
 interface BoundTerminalProps {
@@ -240,6 +268,7 @@ interface BoundTerminalProps {
   ) => "handled" | "terminal" | undefined;
   onPeek: (address: string) => void;
   onPathLink: (address: string, path: string) => Promise<void>;
+  transformInput?: (text: string) => string;
   register: (address: string, dispatch: TerminalDispatch) => () => void;
   viewerCommands: React.RefObject<Map<string, TerminalDispatch>>;
   focusAddr: React.RefObject<string | undefined>;
@@ -265,6 +294,7 @@ const BoundTerminal = React.memo(function BoundTerminal({
   onShortcut,
   onPeek,
   onPathLink,
+  transformInput,
   register,
   viewerCommands,
   focusAddr,
@@ -308,6 +338,7 @@ const BoundTerminal = React.memo(function BoundTerminal({
       settings={prefs}
       onPeek={onPeek}
       onPathLink={onPathLink}
+      transformInput={transformInput}
       rightClick={rightClick}
       onFocus={onFocus}
       onContextMenu={onContextMenu}
@@ -377,7 +408,19 @@ export function Workbench({
   );
   const tRef = React.useRef(t);
   tRef.current = t;
-  const w = React.useMemo(() => new Workspace(api), [api]);
+  const w = React.useMemo(() => {
+    const inst = new Workspace(api);
+    const shouldResume =
+      typeof sessionStorage !== "undefined" && sessionStorage.getItem("herdr.connected") === "true";
+    const cached = warmSnapshots.get(api);
+    if (cached) {
+      inst.hydrateWarmSnapshot(cached);
+    }
+    if (shouldResume) {
+      inst.phase = "connecting";
+    }
+    return inst;
+  }, [api]);
   React.useSyncExternalStore(w.subscribe, w.snapshot);
   const [id] = React.useState(() => crypto.randomUUID());
   const root = React.useRef<HTMLElement>(null);
@@ -472,10 +515,26 @@ export function Workbench({
   );
   React.useEffect(() => {
     if (w.phase !== "off") return;
-    if (sessionStorage.getItem("herdr.connected") === "true" && coreInfo) return;
+    if (sessionStorage.getItem("herdr.connected") === "true") return;
     void loadCoreCandidates(false);
   }, [w.phase, loadCoreCandidates]);
+  const [isNarrow, setIsNarrow] = React.useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth <= 768 : false,
+  );
+  const [touchEnv, setTouchEnv] = React.useState(() => ({
+    coarsePointer:
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(pointer: coarse)").matches
+        : false,
+    hoverNone:
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(hover: none)").matches
+        : false,
+  }));
+  const isNarrowRef = React.useRef(isNarrow);
+  isNarrowRef.current = isNarrow;
   const [sidebarMode, setSidebarModeState] = React.useState<"open" | "hidden">(() => {
+    if (typeof window !== "undefined" && window.innerWidth <= 768) return "hidden";
     const saved = stored<string>("sidebar.mode", "open");
     return saved === "hidden" ? "hidden" : "open";
   });
@@ -488,10 +547,80 @@ export function Workbench({
   const sidebarEl = React.useRef<HTMLDivElement>(null);
   const [foldedMachines, setFoldedMachines] = React.useState<Set<string>>(() => new Set());
   const [spacesFolded, setSpacesFolded] = React.useState(false);
+  const [stickyMods, setStickyMods] = React.useState<StickyModifiers>(INITIAL_STICKY_MODIFIERS);
+  const stickyModsRef = React.useRef(stickyMods);
+  stickyModsRef.current = stickyMods;
+  const composerEnterTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => {
+    return () => {
+      if (composerEnterTimer.current !== undefined) clearTimeout(composerEnterTimer.current);
+    };
+  }, []);
+  React.useEffect(() => {
+    const el = root.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      const wPx = el.clientWidth;
+      if (wPx > 0) {
+        const nextNarrow = wPx <= 768;
+        setIsNarrow((prev) => (prev === nextNarrow ? prev : nextNarrow));
+      }
+    };
+    sync();
+    const ro = new ResizeObserver(() => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    });
+    ro.observe(el);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+  React.useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const hover = window.matchMedia("(hover: none)");
+    const sync = () => setTouchEnv({ coarsePointer: coarse.matches, hoverNone: hover.matches });
+    sync();
+    coarse.addEventListener?.("change", sync);
+    hover.addEventListener?.("change", sync);
+    return () => {
+      coarse.removeEventListener?.("change", sync);
+      hover.removeEventListener?.("change", sync);
+    };
+  }, []);
+  // Keep bottom touch dock above mobile/tablet virtual keyboards using VisualViewport.
+  React.useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncInset = () => {
+      const el = root.current;
+      if (!el) return;
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      el.style.setProperty("--hd-kb-inset", `${inset}px`);
+    };
+    syncInset();
+    vv.addEventListener("resize", syncInset);
+    vv.addEventListener("scroll", syncInset);
+    return () => {
+      vv.removeEventListener("resize", syncInset);
+      vv.removeEventListener("scroll", syncInset);
+      root.current?.style.removeProperty("--hd-kb-inset");
+    };
+  }, []);
   const setSidebarMode = React.useCallback((mode: "open" | "hidden") => {
-    persist("sidebar.mode", mode);
+    if (!isNarrowRef.current) persist("sidebar.mode", mode);
     setSidebarModeState(mode);
   }, []);
+  const prevNarrowRef = React.useRef(isNarrow);
+  React.useEffect(() => {
+    if (isNarrow && !prevNarrowRef.current) {
+      setSidebarModeState("hidden");
+    }
+    prevNarrowRef.current = isNarrow;
+  }, [isNarrow]);
   const setSidebarWidth = React.useCallback((width: number) => {
     const clamped = Math.max(180, Math.min(380, Math.round(width)));
     persist("sidebar.width", clamped);
@@ -748,26 +877,32 @@ export function Workbench({
   };
 
   React.useEffect(() => {
-    // Display names for agents/pane headers: Host merges programs.json; the
-    // bundled table is the fallback for an older Host or a bad file.
-    void (async () => {
-      try {
-        const value = await api.call("programs", {});
-        if (value?.programs) w.setPrograms(value.programs, value.agents);
-        else w.setPrograms(bundledPrograms.programs);
-      } catch {
+    const shouldResume = sessionStorage.getItem("herdr.connected") === "true";
+    if (shouldResume) void w.connect();
+    // Display names for agents/pane headers: skip redundant Host RPC when already hydrated
+    // from a warm panel snapshot; otherwise load in background without blocking connect.
+    if (!w.programLookup.size) {
+      void (async () => {
         try {
-          w.setPrograms(bundledPrograms.programs);
-        } catch {}
-      }
-    })();
-    if (sessionStorage.getItem("herdr.connected") === "true") void w.connect();
+          const value = await api.call("programs", {});
+          if (value?.programs) w.setPrograms(value.programs, value.agents);
+          else w.setPrograms(bundledPrograms.programs);
+        } catch {
+          try {
+            w.setPrograms(bundledPrograms.programs);
+          } catch {}
+        }
+      })();
+    }
     return () => {
       flushPersisted();
       askPending.current?.(null);
+      if (sessionStorage.getItem("herdr.connected") === "true" && w.docs.size > 0) {
+        warmSnapshots.set(api, w.exportWarmSnapshot());
+      }
       w.disconnect();
     };
-  }, [w]);
+  }, [w, api]);
   React.useEffect(() => {
     const life = new AbortController();
     const serve = async () => {
@@ -880,15 +1015,23 @@ export function Workbench({
     },
     [api],
   );
+  const transformTerminalInput = React.useCallback((text: string) => {
+    const cur = stickyModsRef.current;
+    if (!hasActiveSticky(cur)) return text;
+    const { output, nextMods } = applyStickyToTypedText(text, cur);
+    if (nextMods !== cur) setStickyMods(nextMods);
+    return output;
+  }, []);
   const action = React.useCallback(
     async (kind: AgentAction, address: string) => {
       const term = w.terms.find((r) => r.address === address);
       if (!term) throw Error("Terminal closed");
-      if (kind === "focus" || kind === "peek")
+      if (kind === "focus" || kind === "peek") {
         await runner.current(kind === "focus" ? "agent.focus" : "terminal.peek", {
           terminal: address,
         });
-      else if (kind === "pin" || kind === "unpin")
+        if (isNarrowRef.current) setSidebarModeState("hidden");
+      } else if (kind === "pin" || kind === "unpin")
         await runner.current("terminal.pin", { terminal: address, pinned: kind === "pin" });
       else if (kind === "unread") {
         if (term.turn)
@@ -914,6 +1057,7 @@ export function Workbench({
   };
   const stop = () => {
     sessionStorage.removeItem("herdr.connected");
+    warmSnapshots.delete(api);
     w.disconnect();
   };
   const viewerKey = (paneId: string, machine = m) =>
@@ -965,6 +1109,7 @@ export function Workbench({
         onShortcut={stableShortcut}
         onPeek={stablePeek}
         onPathLink={stablePathLink}
+        transformInput={transformTerminalInput}
         register={register}
         viewerCommands={viewerCommands}
         focusAddr={focusAddr}
@@ -1038,6 +1183,7 @@ export function Workbench({
               {address && (
                 <>
                   <button
+                    className="hd-pane-split-btn"
                     title={t("splitRight")}
                     aria-label={t("splitRight")}
                     onClick={() =>
@@ -1047,6 +1193,7 @@ export function Workbench({
                     <IconSplitRight size={13} />
                   </button>
                   <button
+                    className="hd-pane-split-btn"
                     title={t("splitDown")}
                     aria-label={t("splitDown")}
                     onClick={() =>
@@ -1082,9 +1229,30 @@ export function Workbench({
               <p>{t("modRetained")}</p>
             </div>
           ) : !online ? (
-            <div className="hd-empty hd-empty-compact">
-              <p>{t("connectionInterrupted")}</p>
-            </div>
+            w.phase === "connecting" ? (
+              <div className="hd-term hd-term-placeholder" data-phase="connecting">
+                <div className="hd-term-stage">
+                  <div className="hd-term-loading" role="status" aria-live="polite">
+                    <div className="hd-term-skel" aria-hidden="true">
+                      <span style={{ width: "42%" }} />
+                      <span style={{ width: "74%" }} />
+                      <span style={{ width: "58%" }} />
+                      <span style={{ width: "66%" }} />
+                      <span style={{ width: "31%" }} />
+                    </div>
+                    <div className="hd-term-loading-pill">
+                      <span className="hd-loader-ring" aria-hidden="true" />
+                      <span className="hd-term-loading-text">{t("termConnecting")}</span>
+                      <code className="hd-term-loading-addr">{address}</code>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="hd-empty hd-empty-compact">
+                <p>{t("connectionInterrupted")}</p>
+              </div>
+            )
           ) : (
             terminal(address, n, false, paneViewer, {
               machine,
@@ -1110,11 +1278,12 @@ export function Workbench({
     });
   }
   const [warmTick, bumpWarmTick] = React.useReducer((n: number) => n + 1, 0);
-  const activeTabKey = online && tab ? `${m}\0${tab.id}` : null;
+  const canShowTabs = online || ((w.phase === "connecting" || w.phase === "lost") && !!tab);
+  const activeTabKey = canShowTabs && tab ? `${m}\0${tab.id}` : null;
   const warmEntries = React.useMemo(() => {
     const pool = warmPoolRef.current!;
-    if (!online) {
-      pool.clear();
+    if (!canShowTabs) {
+      if (w.phase === "off") pool.clear();
       return [];
     }
 
@@ -1158,7 +1327,7 @@ export function Workbench({
       });
     }
     return entries;
-  }, [online, activeTabKey, p?.id, w.layoutRevision, warmTick]);
+  }, [canShowTabs, w.phase, activeTabKey, p?.id, w.layoutRevision, warmTick]);
 
   // Schedule a single timer only when at least one inactive warm tab exists so
   // idle tabs are evicted after WARM_TAB_IDLE_MS without polling.
@@ -1173,6 +1342,28 @@ export function Workbench({
   }, [online, activeTabKey, warmEntries.length, warmTick]);
 
   function tile() {
+    if (w.phase === "connecting" && !tab && warmEntries.length === 0)
+      return (
+        <div
+          className="hd-empty hd-empty-canvas hd-canvas-loading"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="hd-term-loading hd-term-loading-canvas">
+            <div className="hd-term-skel" aria-hidden="true">
+              <span style={{ width: "36%" }} />
+              <span style={{ width: "68%" }} />
+              <span style={{ width: "52%" }} />
+              <span style={{ width: "61%" }} />
+              <span style={{ width: "28%" }} />
+            </div>
+            <div className="hd-term-loading-pill">
+              <span className="hd-loader-ring" aria-hidden="true" />
+              <span className="hd-term-loading-text">{t("connecting")}</span>
+            </div>
+          </div>
+        </div>
+      );
     if (!tab && warmEntries.length === 0)
       return (
         <div className="hd-empty hd-empty-canvas">
@@ -1374,12 +1565,13 @@ export function Workbench({
                             className="hd-name"
                             title={name}
                             aria-pressed={active}
-                            onClick={() =>
+                            onClick={() => {
                               w.batch(() => {
                                 w.select(machine);
                                 w.view({ type: "space.select", id: sp.id }, machine);
-                              })
-                            }
+                              });
+                              if (isNarrowRef.current) setSidebarModeState("hidden");
+                            }}
                             onDoubleClick={() => {
                               w.select(machine);
                               fire("space.rename", { id: sp.id });
@@ -1625,25 +1817,35 @@ export function Workbench({
         window.addEventListener("pointercancel", onUp);
       };
       return (
-        <div
-          key={r.id}
-          ref={sidebarEl}
-          data-region="sidebar"
-          data-sidebar-mode="open"
-          className="hd-region hd-kind-column hd-rail"
-          style={{ flex: `0 0 ${sidebarWidth}px` }}
-        >
-          {r.children.filter((c) => c.id !== "brand" && c.id !== "sidebar-footer").map(region)}
+        <React.Fragment key={r.id}>
+          {isNarrow && (
+            <div
+              className="hd-sidebar-scrim"
+              role="button"
+              tabIndex={-1}
+              aria-label={t("touchSidebarDismiss")}
+              onClick={() => setSidebarMode("hidden")}
+            />
+          )}
           <div
-            className="hd-sidebar-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t("resizeSidebar")}
-            title={t("resizeSidebarHint")}
-            onPointerDown={startResize}
-            onDoubleClick={() => setSidebarWidth(238)}
-          />
-        </div>
+            ref={sidebarEl}
+            data-region="sidebar"
+            data-sidebar-mode="open"
+            className="hd-region hd-kind-column hd-rail"
+            style={{ flex: `0 0 ${sidebarWidth}px` }}
+          >
+            {r.children.filter((c) => c.id !== "brand" && c.id !== "sidebar-footer").map(region)}
+            <div
+              className="hd-sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("resizeSidebar")}
+              title={t("resizeSidebarHint")}
+              onPointerDown={startResize}
+              onDoubleClick={() => setSidebarWidth(238)}
+            />
+          </div>
+        </React.Fragment>
       );
     }
     const inner =
@@ -1801,6 +2003,86 @@ export function Workbench({
     );
   };
 
+  const touchDockVisible =
+    online &&
+    shouldShowTouchDock(prefs.touchBar, {
+      width: isNarrow ? 768 : 1024,
+      coarsePointer: touchEnv.coarsePointer,
+      hoverNone: touchEnv.hoverNone,
+    });
+
+  const activeTerminalAddr =
+    peek?.address || (p ? addressOf(p) : "") || ui.focusAddr() || composedAgent || "";
+
+  // Release one-shot sticky modifiers when switching target terminals so an armed
+  // ctrl/alt from one terminal never fires accidentally on another.
+  React.useEffect(() => {
+    setStickyMods((prev) => consumeOneShotModifiers(prev));
+  }, [activeTerminalAddr]);
+
+  // Keep the active tab scrolled into view when switching tabs in a narrow strip.
+  React.useEffect(() => {
+    if (!tab?.id || !root.current) return;
+    const activeTabEl = root.current.querySelector<HTMLElement>(
+      '.hd-tabs .hd-tab[data-active="true"]',
+    );
+    activeTabEl?.scrollIntoView?.({ inline: "nearest", block: "nearest", behavior: "smooth" });
+  }, [tab?.id]);
+
+  const activeDispatchRef = React.useRef<() => TerminalDispatch | undefined>(() => undefined);
+  activeDispatchRef.current = () => {
+    if (peek) return viewerCommands.current.get("peek") ?? ui.term(peek.address);
+    if (p) {
+      const paneKey = viewerKey(p.id, m);
+      const byViewer = viewerCommands.current.get(paneKey);
+      if (byViewer) return byViewer;
+    }
+    return activeTerminalAddr ? ui.term(activeTerminalAddr) : undefined;
+  };
+  const activeAddrRef = React.useRef(activeTerminalAddr);
+  activeAddrRef.current = activeTerminalAddr;
+
+  const onTouchSendKey = React.useCallback((stroke: string) => {
+    activeDispatchRef.current()?.("terminal.send_key", { keys: stroke });
+  }, []);
+  const onTouchSendText = React.useCallback((text: string) => {
+    activeDispatchRef.current()?.("terminal.send", { text });
+  }, []);
+  const onTouchSubmitComposer = React.useCallback((text: string) => {
+    const dispatch = activeDispatchRef.current();
+    if (!dispatch) return;
+    dispatch("terminal.paste_text", { text });
+    if (composerEnterTimer.current !== undefined) clearTimeout(composerEnterTimer.current);
+    composerEnterTimer.current = setTimeout(() => {
+      composerEnterTimer.current = undefined;
+      activeDispatchRef.current()?.("terminal.send_key", { keys: "enter" });
+    }, 25);
+  }, []);
+  const onTouchPasteClipboard = React.useCallback(async () => {
+    const dispatch = activeDispatchRef.current();
+    if (!dispatch) return;
+    if (dispatch.execute) await dispatch.execute("terminal.paste");
+    else dispatch("terminal.paste");
+  }, []);
+  const onTouchAttachFiles = React.useCallback(
+    async (files: readonly File[]) => {
+      const addr = activeAddrRef.current;
+      if (!addr) return null;
+      const ac = new AbortController();
+      const paths = await api.pasteFiles(addr, files, ac.signal);
+      if (!paths.length) return null;
+      const windows = typeof navigator !== "undefined" && /win/i.test(navigator.platform);
+      return quotePaths(paths, addr, windows);
+    },
+    [api],
+  );
+  const onTouchFocusTerminal = React.useCallback(() => {
+    activeDispatchRef.current()?.("terminal.focus");
+  }, []);
+  const onTouchBlurTerminal = React.useCallback(() => {
+    activeDispatchRef.current()?.("terminal.blur");
+  }, []);
+
   const modalSize =
     modal === "menu" || modal === "space-menu" || modal === "tab-menu"
       ? "sm"
@@ -1813,6 +2095,8 @@ export function Workbench({
       <section
         className="hd-work"
         data-theme={prefs.theme}
+        data-narrow={isNarrow ? "true" : undefined}
+        data-touch-dock={touchDockVisible ? "true" : undefined}
         ref={root}
         aria-label={t("name")}
         onKeyDown={(e) => {
@@ -1826,9 +2110,10 @@ export function Workbench({
             e.target instanceof HTMLSelectElement
           )
             return;
-          if (e.key === "Escape" && peek) {
+          if (e.key === "Escape" && (peek || (isNarrow && sidebarMode === "open"))) {
             e.preventDefault();
-            dismiss();
+            if (peek) dismiss();
+            else setSidebarMode("hidden");
             return;
           }
           if (shortcut(e.nativeEvent) === "handled") {
@@ -1838,7 +2123,10 @@ export function Workbench({
         }}
       >
         <WorkbenchStyles />
-        <header className="hd-top">
+        <header
+          className="hd-top"
+          data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
+        >
           <div
             className="hd-brand"
             data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
@@ -1868,9 +2156,9 @@ export function Workbench({
                 title={t("switchSpaceOrTab")}
                 onClick={() => popup("picker")}
               >
-                <IconFolder size={14} />
-                <span>{spaceName(s)}</span>
-                <IconChevronDown size={12} />
+                <IconFolder size={14} className="hd-space-folder" />
+                <span className="hd-space-label">{spaceName(s)}</span>
+                <IconChevronDown size={12} className="hd-space-chev" />
               </button>
             )}
             {online &&
@@ -1878,6 +2166,11 @@ export function Workbench({
               (termIndex.blocked > 0 || termIndex.working > 0) && (
                 <button
                   className={`hd-top-agent-pill${termIndex.blocked ? " hd-urgent" : ""}`}
+                  title={
+                    termIndex.blocked > 0
+                      ? t("urgentBlockedCount", { count: termIndex.blocked })
+                      : t("urgentWorkingCount", { count: termIndex.working })
+                  }
                   onClick={() => {
                     if (termIndex.urgentAddress)
                       fire("agent.focus", { terminal: termIndex.urgentAddress });
@@ -1885,11 +2178,22 @@ export function Workbench({
                   }}
                 >
                   {termIndex.blocked > 0 ? (
-                    <span>{t("urgentBlockedCount", { count: termIndex.blocked })}</span>
+                    <>
+                      <span className="hd-pill-full">
+                        {t("urgentBlockedCount", { count: termIndex.blocked })}
+                      </span>
+                      <span className="hd-pill-compact">
+                        <span className="hd-tab-dot" data-status="blocked" aria-hidden="true" />
+                        {termIndex.blocked}
+                      </span>
+                    </>
                   ) : (
                     <>
                       <IconSpinner size={11} />
-                      <span>{t("urgentWorkingCount", { count: termIndex.working })}</span>
+                      <span className="hd-pill-full">
+                        {t("urgentWorkingCount", { count: termIndex.working })}
+                      </span>
+                      <span className="hd-pill-compact">{termIndex.working}</span>
                     </>
                   )}
                 </button>
@@ -1899,6 +2203,18 @@ export function Workbench({
             {online && (
               <button
                 className="hd-icon-button"
+                data-active={touchDockVisible ? "true" : undefined}
+                aria-pressed={touchDockVisible}
+                aria-label={t("toggleTouchBar")}
+                title={t("toggleTouchBar")}
+                onClick={() => setPrefs({ ...prefs, touchBar: touchDockVisible ? "off" : "on" })}
+              >
+                <IconKeyboard size={15} />
+              </button>
+            )}
+            {online && (
+              <button
+                className="hd-icon-button hd-action-picker"
                 aria-label={t("jumpSpaceOrTab")}
                 title={t("jumpSpaceOrTab")}
                 onClick={() => popup("picker")}
@@ -1915,7 +2231,7 @@ export function Workbench({
               <IconCommand size={15} />
             </button>
             <button
-              className="hd-icon-button"
+              className="hd-icon-button hd-action-machines"
               aria-label={t("machines")}
               title={t("machines")}
               disabled={!online}
@@ -1924,7 +2240,7 @@ export function Workbench({
               <IconServer size={15} />
             </button>
             <button
-              className="hd-icon-button"
+              className="hd-icon-button hd-action-theme"
               aria-label={t("switchThemeHint", {
                 current: t(`theme.${prefs.theme}` as MessageKey),
               })}
@@ -2143,6 +2459,23 @@ export function Workbench({
             <main className="hd-composition" style={{ zoom: prefs.zoom }}>
               {composition && region(composition)}
             </main>
+            {touchDockVisible && (
+              <TouchDock
+                terminalKey={activeTerminalAddr}
+                isTouchPrimary={touchEnv.coarsePointer || touchEnv.hoverNone}
+                disabled={!activeTerminalAddr}
+                sticky={stickyMods}
+                onStickyChange={setStickyMods}
+                onSendKey={onTouchSendKey}
+                onSendText={onTouchSendText}
+                onSubmitComposer={onTouchSubmitComposer}
+                onPasteClipboard={onTouchPasteClipboard}
+                onAttachFiles={onTouchAttachFiles}
+                onFocusTerminal={onTouchFocusTerminal}
+                onBlurTerminal={onTouchBlurTerminal}
+                onNotice={Msg}
+              />
+            )}
             {!inlineStatus && <footer className="hd-status">{statusBarContent}</footer>}
           </>
         )}
@@ -2230,6 +2563,11 @@ export function Workbench({
                   onRefreshCore={refreshCoreNow}
                 />
                 <footer className="hd-settings-footer">
+                  {online && (
+                    <button className="hd-ghost" onClick={() => popup("machines")}>
+                      {t("machines")}
+                    </button>
+                  )}
                   <button className="hd-ghost" onClick={() => popup("updates")}>
                     {t("checkUpdates")}
                   </button>

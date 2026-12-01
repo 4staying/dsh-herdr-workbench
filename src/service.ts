@@ -75,7 +75,7 @@ export default class HerdrWorkbench extends TypertRemoteService {
   private disposed = new AbortController();
   constructor(ctx: any, config: { hcPath?: string }) {
     super(ctx, ns);
-    this.core = new HerdrHost({ hcPath: config?.hcPath });
+    this.core = new HerdrHost({ hcPath: config?.hcPath, idleMs: 15_000 });
     ctx.effect(() => () => {
       this.disposed.abort(new Error("Herdr workbench unloaded"));
       this.bus.dispose();

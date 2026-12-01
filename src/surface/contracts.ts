@@ -109,4 +109,6 @@ export interface TerminalPaneProps {
   onContextMenu?(address: string, x: number, y: number): void;
   /** Resolve only against this terminal's machine; never interpret a remote path as local. */
   onPathLink?(address: string, path: string): void | Promise<unknown>;
+  /** Optional transform for user-typed input (e.g. sticky touch ctrl/alt modifiers). */
+  transformInput?(text: string): string;
 }

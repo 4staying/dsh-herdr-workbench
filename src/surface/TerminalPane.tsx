@@ -2,7 +2,22 @@ import * as React from "react";
 import { Terminal, type IDisposable } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
-import { IconClose, IconChevronUp, IconChevronDown, IconSearch } from "../ui/Icons.tsx";
+import {
+  IconArrowDown,
+  IconClose,
+  IconChevronUp,
+  IconChevronDown,
+  IconSearch,
+} from "../ui/Icons.tsx";
+import { consumeTouchScrollPixels } from "../model/touch-input.ts";
+import {
+  AdaptivePtyScrollPacer,
+  encodeMouseWheel,
+  normalizeWheelDeltaY,
+  stepInertia,
+  TouchVelocityTracker,
+  type InertiaMode,
+} from "../model/touch-scroll.ts";
 import { useT } from "../i18n.ts";
 import xtermCss from "@xterm/xterm/css/xterm.css";
 import type {
@@ -312,6 +327,7 @@ export const TerminalPane = React.memo(
     prev.onPeek === next.onPeek &&
     prev.onPathLink === next.onPathLink &&
     prev.onStatus === next.onStatus &&
+    prev.transformInput === next.transformInput &&
     sameSettings(prev.settings, next.settings),
 );
 function TerminalView(props: TerminalPaneProps) {
@@ -335,12 +351,22 @@ function TerminalView(props: TerminalPaneProps) {
   const [attempt, retry] = React.useReducer((n) => n + 1, 0),
     [phase, setPhase] = React.useState<"connecting" | "ready" | "lost" | "exited">("connecting"),
     [endDetail, setEndDetail] = React.useState<{ message?: string; code?: number }>({});
+  const [loaderMounted, setLoaderMounted] = React.useState(true);
+  React.useEffect(() => {
+    if (phase === "connecting") {
+      setLoaderMounted(true);
+      return;
+    }
+    const timer = setTimeout(() => setLoaderMounted(false), 260);
+    return () => clearTimeout(timer);
+  }, [phase]);
   const [find, setFind] = React.useState(false),
     [query, setQuery] = React.useState(() => queries.get(address) || ""),
     [matchState, setMatchState] = React.useState<{ index: number; count: number } | null>(null);
   const [message, setMessage] = React.useState(""),
     [activity, setActivity] = React.useState("");
   const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const [scrolledUp, setScrolledUp] = React.useState(false);
   const ref = React.useRef<{
     term: Terminal;
     find(query: string, previous: boolean): void;
@@ -533,6 +559,14 @@ function TerminalView(props: TerminalPaneProps) {
           showSearch();
           return true;
         }
+        if (name === "terminal.focus") {
+          term.focus();
+          return true;
+        }
+        if (name === "terminal.blur") {
+          term.textarea?.blur();
+          return true;
+        }
         if (name === "terminal.copy") {
           const writing = clip.copy();
           return writing ? writing.then(() => true) : false;
@@ -553,6 +587,8 @@ function TerminalView(props: TerminalPaneProps) {
           ![
             "terminal.paste",
             "terminal.paste_image",
+            "terminal.paste_text",
+            "terminal.paste_files",
             "terminal.send_key",
             "terminal.send",
             "send",
@@ -566,6 +602,19 @@ function TerminalView(props: TerminalPaneProps) {
             if (!session.ready) throw Error("Viewer disconnected during paste.");
             return true;
           });
+        if (name === "terminal.paste_files") {
+          const files = Array.isArray(args.files) ? (args.files as File[]) : [];
+          if (!files.length) return true;
+          return clip.files(files).then(() => {
+            if (!session.ready) throw Error("Viewer disconnected during paste.");
+            return true;
+          });
+        }
+        if (name === "terminal.paste_text") {
+          if (typeof args.text !== "string") throw Error("Expected text.");
+          term.paste(args.text);
+          return true;
+        }
         let text: string;
         if (name === "terminal.send_key")
           text =
@@ -617,13 +666,27 @@ function TerminalView(props: TerminalPaneProps) {
       viewFrame = requestAnimationFrame(view);
     }
     let savedAtBottom = true,
-      savedViewportY = 0;
+      savedViewportY = 0,
+      lastScrolledUp = false;
+    const syncScrolledUp = () => {
+      const buf = term.buffer.active;
+      const dist = buf.type === "normal" ? buf.baseY - buf.viewportY : 0;
+      const next = buf.type === "normal" && (lastScrolledUp ? dist > 1 : dist > 3);
+      if (next !== lastScrolledUp) {
+        lastScrolledUp = next;
+        setScrolledUp(next);
+      }
+    };
     const captureScroll = () => {
       if (dom.signal.aborted || el!.clientWidth <= 0 || el!.clientHeight <= 0) return;
       const buf = term.buffer.active;
-      if (buf.type !== "normal") return;
+      if (buf.type !== "normal") {
+        syncScrolledUp();
+        return;
+      }
       savedViewportY = buf.viewportY;
       savedAtBottom = buf.viewportY >= buf.baseY;
+      syncScrolledUp();
     };
     const restoreScroll = () => {
       if (dom.signal.aborted) return;
@@ -714,10 +777,16 @@ function TerminalView(props: TerminalPaneProps) {
         scheduleView();
       }
     });
-    subs.push(firstRenderSub, term.onScroll(captureScroll));
+    subs.push(
+      firstRenderSub,
+      term.onScroll(captureScroll),
+      term.buffer.onBufferChange(syncScrolledUp),
+    );
     subs.push(
       listenInput(term, (s, automatic) => {
-        input(enc.encode(s), automatic);
+        const out =
+          !automatic && latest.current.transformInput ? latest.current.transformInput(s) : s;
+        input(enc.encode(out), automatic);
       }),
     );
     // xterm's legacy mouse encodings contain non-UTF-8 octets. Do not TextEncode.
@@ -726,10 +795,22 @@ function TerminalView(props: TerminalPaneProps) {
         input(Uint8Array.from(s, (c) => c.charCodeAt(0)));
       }),
     );
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     subs.push(
       term.onResize(({ cols, rows }) => {
-        session.facts();
-        session.resize(cols, rows);
+        if (!session.ready) {
+          session.resize(cols, rows);
+          return;
+        }
+        // Coalesce continuous window/split drag resizes into a single clean SIGWINCH
+        // so remote TUIs (Claude Code, tmux, Ink) never duplicate prompt lines mid-drag.
+        if (resizeTimer !== undefined) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          resizeTimer = undefined;
+          if (dom.signal.aborted) return;
+          session.facts();
+          session.resize(term.cols, term.rows);
+        }, 60);
       }),
     );
     subs.push(
@@ -879,6 +960,334 @@ function TerminalView(props: TerminalPaneProps) {
       },
       opts,
     );
+    // Adaptive macOS trackpad + touchscreen scrolling with inertial coasting and
+    // slow-network backpressure so remote/lagging TUIs never queue stale scroll floods.
+    const ptyPacer = new AdaptivePtyScrollPacer(address.includes("/"));
+    const touchVelocity = new TouchVelocityTracker();
+    let inertiaFrame = 0;
+    let ptyFlushFrame = 0;
+    let ptyScrollTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastPointerCol = 1;
+    let lastPointerRow = 1;
+    let localInertiaAccumPx = 0;
+
+    const isLocalScrollback = () =>
+      term.buffer.active.type === "normal" && term.modes.mouseTrackingMode === "none";
+    const ptyWheelTarget = () => (term.modes.mouseTrackingMode !== "none" ? "mouse" : "keys");
+    const rowHeightPx = () => Math.max(12, el.clientHeight / Math.max(1, term.rows));
+    const scrollSpeedSetting = () => finite(latest.current.settings?.scrollSpeed, 1, 0.1, 5);
+    const updatePointerCell = (clientX: number, clientY: number) => {
+      const rect = el.getBoundingClientRect();
+      lastPointerCol = Math.max(
+        1,
+        Math.min(
+          term.cols,
+          Math.floor(((clientX - rect.left) / Math.max(1, rect.width)) * term.cols) + 1,
+        ),
+      );
+      lastPointerRow = Math.max(
+        1,
+        Math.min(
+          term.rows,
+          Math.floor(((clientY - rect.top) / Math.max(1, rect.height)) * term.rows) + 1,
+        ),
+      );
+    };
+    const stopInertia = () => {
+      if (inertiaFrame) {
+        cancelAnimationFrame(inertiaFrame);
+        inertiaFrame = 0;
+      }
+      localInertiaAccumPx = 0;
+    };
+    const stopPtyScroll = () => {
+      if (ptyFlushFrame) {
+        cancelAnimationFrame(ptyFlushFrame);
+        ptyFlushFrame = 0;
+      }
+      if (ptyScrollTimer !== undefined) {
+        clearTimeout(ptyScrollTimer);
+        ptyScrollTimer = undefined;
+      }
+      ptyPacer.cancel();
+    };
+    const stopAllScroll = () => {
+      stopInertia();
+      stopPtyScroll();
+    };
+    const emitPtyScroll = (lines: number) => {
+      if (!session.ready || lines === 0) return;
+      const steps = Math.abs(lines);
+      const dir = lines < 0 ? "up" : "down";
+      const mouseMode = term.modes.mouseTrackingMode;
+      if (mouseMode !== "none") {
+        if (mouseMode === "x10") return;
+        const encoding = (
+          term as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } }
+        )._core?.coreMouseService?.activeEncoding;
+        const seq = encodeMouseWheel(
+          dir,
+          lastPointerCol,
+          lastPointerRow,
+          encoding === "DEFAULT",
+        ).repeat(steps);
+        input(enc.encode(seq));
+      } else if (term.buffer.active.type === "alternate") {
+        const seq = sendKey(dir, term.modes.applicationCursorKeysMode).repeat(steps);
+        input(enc.encode(seq));
+      }
+    };
+    const flushPtyScroll = () => {
+      if (ptyFlushFrame) {
+        cancelAnimationFrame(ptyFlushFrame);
+        ptyFlushFrame = 0;
+      }
+      if (ptyScrollTimer !== undefined) {
+        clearTimeout(ptyScrollTimer);
+        ptyScrollTimer = undefined;
+      }
+      if (dom.signal.aborted || !session.ready || isLocalScrollback()) {
+        ptyPacer.cancel();
+        return;
+      }
+      const burst = ptyPacer.takeBurst(performance.now());
+      if (!burst) return;
+      if (burst.lines !== 0) emitPtyScroll(burst.lines);
+      if (burst.waitMs > 0 || ptyPacer.backlog !== 0) {
+        ptyScrollTimer = setTimeout(flushPtyScroll, Math.max(8, burst.waitMs || 16));
+      }
+    };
+    // Coalesce sub-frame 120Hz trackpad wheel bursts into a single PTY write per animation frame.
+    const schedulePtyFlush = () => {
+      if (ptyFlushFrame || ptyScrollTimer !== undefined || dom.signal.aborted) return;
+      ptyFlushFrame = requestAnimationFrame(() => {
+        ptyFlushFrame = 0;
+        flushPtyScroll();
+      });
+    };
+    const startInertia = (initialVelocity: number, mode: InertiaMode) => {
+      stopInertia();
+      let vel = initialVelocity;
+      let prevAt = performance.now();
+      localInertiaAccumPx = 0;
+      const tick = (now: number) => {
+        inertiaFrame = 0;
+        if (dom.signal.aborted) return;
+        const dt = now - prevAt;
+        prevAt = now;
+        const step = stepInertia(vel, dt, mode);
+        if (step.done) {
+          localInertiaAccumPx = 0;
+          return;
+        }
+        vel = step.nextVelocity;
+        if (mode === "local") {
+          if (!isLocalScrollback()) {
+            localInertiaAccumPx = 0;
+            return;
+          }
+          localInertiaAccumPx += step.deltaPx * scrollSpeedSetting();
+          const { lines, remainderPx } = consumeTouchScrollPixels(
+            localInertiaAccumPx,
+            rowHeightPx(),
+          );
+          localInertiaAccumPx = remainderPx;
+          if (lines !== 0) {
+            const buf = term.buffer.active;
+            if ((lines < 0 && buf.viewportY <= 0) || (lines > 0 && buf.viewportY >= buf.baseY)) {
+              localInertiaAccumPx = 0;
+              return;
+            }
+            term.scrollLines(lines);
+            captureScroll();
+          }
+        } else {
+          // Immediately abort PTY inertia if the network/TUI starts lagging or buffer changes.
+          if (isLocalScrollback() || !session.ready || !ptyPacer.allowPtyInertia(now)) {
+            return;
+          }
+          if (
+            ptyPacer.pushPixels(step.deltaPx, rowHeightPx(), scrollSpeedSetting(), "touch", now, {
+              target: ptyWheelTarget(),
+            })
+          ) {
+            schedulePtyFlush();
+          }
+        }
+        inertiaFrame = requestAnimationFrame(tick);
+      };
+      inertiaFrame = requestAnimationFrame(tick);
+    };
+
+    // Cancel any active inertia or queued scroll backlog the instant the user types, starts IME
+    // composition, or switches buffers.
+    let imeComposing = false;
+    let shiftWheelAccumPx = 0;
+    const clearComposing = () => {
+      imeComposing = false;
+    };
+    subs.push(term.buffer.onBufferChange(stopAllScroll));
+    el.addEventListener("keydown", stopAllScroll, { ...opts, capture: true });
+    el.addEventListener(
+      "compositionstart",
+      () => {
+        imeComposing = true;
+        stopAllScroll();
+      },
+      { ...opts, capture: true },
+    );
+    el.addEventListener("compositionend", clearComposing, { ...opts, capture: true });
+    el.addEventListener("compositioncancel", clearComposing, { ...opts, capture: true });
+    el.addEventListener("focusout", clearComposing, opts);
+
+    // macOS trackpad & mouse wheel pacing for PTY-forwarded TUIs (normal scrollback stays 100% native).
+    el.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+        if (isLocalScrollback()) return;
+        // Shift+wheel bypasses program mouse reporting to scroll local scrollback (like iTerm2/Ghostty).
+        if (e.shiftKey && term.buffer.active.type === "normal") {
+          const rowH = rowHeightPx();
+          const deltaPx = normalizeWheelDeltaY(e, rowH, term.rows);
+          if (deltaPx === 0) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          stopAllScroll();
+          shiftWheelAccumPx += deltaPx * scrollSpeedSetting();
+          const { lines, remainderPx } = consumeTouchScrollPixels(shiftWheelAccumPx, rowH);
+          shiftWheelAccumPx = remainderPx;
+          if (lines !== 0) {
+            term.scrollLines(lines);
+            captureScroll();
+          }
+          return;
+        }
+        // Avoid sending synthetic arrow keys into an active IME composition if the palm brushes the trackpad.
+        if (imeComposing && term.modes.mouseTrackingMode === "none") return;
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4) return;
+        const rowH = rowHeightPx();
+        const deltaPx = normalizeWheelDeltaY(e, rowH, term.rows);
+        if (deltaPx === 0) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stopInertia();
+        updatePointerCell(e.clientX, e.clientY);
+        if (
+          ptyPacer.pushPixels(deltaPx, rowH, scrollSpeedSetting(), "wheel", performance.now(), {
+            deltaMode: e.deltaMode,
+            target: ptyWheelTarget(),
+          })
+        ) {
+          schedulePtyFlush();
+        }
+      },
+      { ...opts, capture: true, passive: false },
+    );
+
+    // Touch vertical scroll with macOS/iOS-style inertial coasting on local scrollback and
+    // network-aware pacing on mouse-tracking / alternate-screen TUIs.
+    let touchId: number | null = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchLastY = 0;
+    let touchScrollLocked = false;
+    let touchLocalAccumPx = 0;
+    const findTouch = (list: TouchList) => {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i]!.identifier === touchId) return list[i]!;
+      }
+      return null;
+    };
+    const resetTouch = () => {
+      touchId = null;
+      touchScrollLocked = false;
+      touchLocalAccumPx = 0;
+      touchVelocity.reset();
+    };
+    el.addEventListener(
+      "touchstart",
+      (e) => {
+        stopInertia();
+        if (e.touches.length !== 1) {
+          resetTouch();
+          return;
+        }
+        const t0 = e.touches[0]!;
+        touchId = t0.identifier;
+        touchStartX = t0.clientX;
+        touchStartY = t0.clientY;
+        touchLastY = t0.clientY;
+        touchScrollLocked = false;
+        touchLocalAccumPx = 0;
+        touchVelocity.reset();
+      },
+      { ...opts, passive: true },
+    );
+    el.addEventListener(
+      "touchmove",
+      (e) => {
+        if (touchId === null || e.touches.length !== 1) {
+          resetTouch();
+          return;
+        }
+        const t0 = findTouch(e.touches);
+        if (!t0) return;
+        const totalDx = t0.clientX - touchStartX;
+        const totalDy = t0.clientY - touchStartY;
+        if (!touchScrollLocked) {
+          if (Math.abs(totalDy) < 8 && Math.abs(totalDx) < 8) return;
+          if (Math.abs(totalDy) < Math.abs(totalDx)) {
+            resetTouch();
+            return;
+          }
+          touchScrollLocked = true;
+          touchLastY = t0.clientY;
+        }
+        e.preventDefault();
+        const now = performance.now();
+        const deltaY = touchLastY - t0.clientY;
+        touchLastY = t0.clientY;
+        touchVelocity.push(deltaY, now);
+        updatePointerCell(t0.clientX, t0.clientY);
+        const rowH = rowHeightPx();
+        const speed = scrollSpeedSetting();
+        if (isLocalScrollback()) {
+          touchLocalAccumPx += deltaY * speed;
+          const { lines, remainderPx } = consumeTouchScrollPixels(touchLocalAccumPx, rowH);
+          touchLocalAccumPx = remainderPx;
+          if (lines !== 0) {
+            term.scrollLines(lines);
+            captureScroll();
+          }
+        } else if (session.ready) {
+          if (
+            ptyPacer.pushPixels(deltaY, rowH, speed, "touch", now, {
+              target: ptyWheelTarget(),
+            })
+          ) {
+            schedulePtyFlush();
+          }
+        }
+      },
+      { ...opts, passive: false },
+    );
+    el.addEventListener(
+      "touchend",
+      () => {
+        const now = performance.now();
+        const releaseVelocity = touchScrollLocked ? touchVelocity.velocity(now) : 0;
+        resetTouch();
+        if (releaseVelocity === 0) return;
+        if (isLocalScrollback()) {
+          startInertia(releaseVelocity, "local");
+        } else if (session.ready && ptyPacer.allowPtyInertia(now)) {
+          startInertia(releaseVelocity, "pty");
+        }
+      },
+      { ...opts, passive: true },
+    );
+    el.addEventListener("touchcancel", resetTouch, { ...opts, passive: true });
     el.addEventListener(
       "contextmenu",
       (e) => {
@@ -903,12 +1312,27 @@ function TerminalView(props: TerminalPaneProps) {
     setActivity("");
     setMessage("");
     void session.open(address, latest.current.attach, {
-      data: (bytes) => coalescer.push(bytes, latest.current.visible === false || document.hidden),
+      data: (bytes) => {
+        ptyPacer.onOutput(performance.now());
+        if (ptyPacer.backlog !== 0) {
+          if (ptyScrollTimer !== undefined) {
+            clearTimeout(ptyScrollTimer);
+            ptyScrollTimer = undefined;
+          }
+          schedulePtyFlush();
+        }
+        return coalescer.push(bytes, latest.current.visible === false || document.hidden);
+      },
       ready() {
         setPhase("ready");
         setEndDetail({});
         latest.current.onStatus?.(address, "ready");
-        if (latest.current.focused && latest.current.visible !== false) term.focus();
+        if (
+          latest.current.focused &&
+          latest.current.visible !== false &&
+          !document.activeElement?.closest?.(".hd-touch-dock")
+        )
+          term.focus();
         scheduleView();
       },
       end(event) {
@@ -932,6 +1356,11 @@ function TerminalView(props: TerminalPaneProps) {
       io?.disconnect();
       cancelAnimationFrame(measureFrame);
       cancelAnimationFrame(viewFrame);
+      if (resizeTimer !== undefined) {
+        clearTimeout(resizeTimer);
+        resizeTimer = undefined;
+      }
+      stopAllScroll();
       unregister?.();
       if (viewed) latest.current.onViewed?.(address, false);
       coalescer.dispose();
@@ -961,7 +1390,8 @@ function TerminalView(props: TerminalPaneProps) {
         if (latest.current.visible !== false) ref.current?.restoreScroll();
       });
     }
-    if (props.focused && isVisible) r.term.focus();
+    if (props.focused && isVisible && !document.activeElement?.closest?.(".hd-touch-dock"))
+      r.term.focus();
     r.view();
   }, [props.focused, props.visible]);
   const settingsKey = appearanceKey(props.settings);
@@ -1004,16 +1434,14 @@ function TerminalView(props: TerminalPaneProps) {
     if (find) ref.current?.find(query, false);
   }, [find, query, attempt]);
   const statusText =
-    phase === "connecting"
-      ? t("termConnecting")
-      : phase === "lost"
-        ? endDetail.message || t("termDisconnected")
-        : phase === "exited"
-          ? endDetail.message ||
-            (endDetail.code !== undefined
-              ? t("termExitedCode", { code: endDetail.code })
-              : t("termExited"))
-          : "";
+    phase === "lost"
+      ? endDetail.message || t("termDisconnected")
+      : phase === "exited"
+        ? endDetail.message ||
+          (endDetail.code !== undefined
+            ? t("termExitedCode", { code: endDetail.code })
+            : t("termExited"))
+        : "";
   const match = !matchState
     ? ""
     : !matchState.count
@@ -1024,6 +1452,7 @@ function TerminalView(props: TerminalPaneProps) {
       className="hd-term"
       aria-label={t("terminalAria", { address })}
       data-terminal={address}
+      data-phase={phase}
       data-scrollbars={props.settings?.paneScrollbars === false ? "hidden" : undefined}
     >
       {find && (
@@ -1098,7 +1527,43 @@ function TerminalView(props: TerminalPaneProps) {
       )}
       <div className="hd-term-stage">
         <div ref={host} className="hd-term-host" />
+        {loaderMounted && (
+          <div
+            className="hd-term-loading"
+            data-leaving={phase !== "connecting" ? "true" : undefined}
+            role="status"
+            aria-live="polite"
+          >
+            <div className="hd-term-skel" aria-hidden="true">
+              <span style={{ width: "42%" }} />
+              <span style={{ width: "74%" }} />
+              <span style={{ width: "58%" }} />
+              <span style={{ width: "66%" }} />
+              <span style={{ width: "31%" }} />
+            </div>
+            <div className="hd-term-loading-pill">
+              <span className="hd-loader-ring" aria-hidden="true" />
+              <span className="hd-term-loading-text">{t("termConnecting")}</span>
+              <code className="hd-term-loading-addr">{address}</code>
+            </div>
+          </div>
+        )}
       </div>
+      {scrolledUp && (
+        <button
+          type="button"
+          className="hd-term-scroll-bottom"
+          aria-label={t("touchScrollToBottom")}
+          title={t("touchScrollToBottom")}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => {
+            ref.current?.term.scrollToBottom();
+            setScrolledUp(false);
+          }}
+        >
+          <IconArrowDown size={14} />
+        </button>
+      )}
       {menu && (
         <div
           className="hd-term-menu"

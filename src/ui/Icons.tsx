@@ -185,3 +185,56 @@ export const IconChevronsRight = (p: Props) => (
     <path d="M13 7l5 5-5 5M6 7l5 5-5 5" />
   </svg>
 );
+export const IconChevronLeft = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M15 6l-6 6 6 6" />
+  </svg>
+);
+export const IconArrowDown = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M12 5v14M6 13l6 6 6-6" />
+  </svg>
+);
+export const IconKeyboard = (p: Props) => (
+  <svg {...base(p)}>
+    <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+    <path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01M6.5 13h.01M10 13h.01M13.5 13h.01M17 13h.01M8.5 16h7" />
+  </svg>
+);
+export const IconPencil = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+export const IconClipboard = (p: Props) => (
+  <svg {...base(p)}>
+    <rect x="8.5" y="2.5" width="7" height="3.5" rx="1" />
+    <path d="M8.5 4.5H6a2 2 0 00-2 2V19a2 2 0 002 2h12a2 2 0 002-2V6.5a2 2 0 00-2-2h-2.5" />
+  </svg>
+);
+export const IconPaperclip = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M21 11.5l-8.8 8.8a5 5 0 01-7.1-7.1l9.2-9.2a3.3 3.3 0 014.7 4.7l-9.2 9.2a1.7 1.7 0 01-2.4-2.4l8.1-8.1" />
+  </svg>
+);
+export const IconMic = (p: Props) => (
+  <svg {...base(p)}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3.5" />
+  </svg>
+);
+export const IconReturn = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M19 6v4a3 3 0 01-3 3H5" />
+    <path d="M9 9l-4 4 4 4" />
+  </svg>
+);
+export const IconDpad = (p: Props) => (
+  <svg {...base(p)}>
+    <path d="M12 3l3 3.5H9L12 3z" fill="currentColor" stroke="none" />
+    <path d="M12 21l3-3.5H9L12 21z" fill="currentColor" stroke="none" />
+    <path d="M3 12l3.5-3v6L3 12z" fill="currentColor" stroke="none" />
+    <path d="M21 12l-3.5-3v6L21 12z" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+  </svg>
+);

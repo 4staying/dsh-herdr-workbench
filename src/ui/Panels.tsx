@@ -6,7 +6,13 @@ import { machineStateLabel, useT, type MessageKey } from "../i18n.ts";
 import { parseKeys, type Keymap } from "../model/keymap.ts";
 import { commandLabel } from "../model/labels.ts";
 import { paletteEntries, type PaletteEntry } from "../model/palette.ts";
-import { WORKBENCH_THEMES, type Prefs, type WorkbenchTheme } from "../model/prefs.ts";
+import {
+  TOUCH_BAR_MODES,
+  WORKBENCH_THEMES,
+  type Prefs,
+  type TouchBarMode,
+  type WorkbenchTheme,
+} from "../model/prefs.ts";
 import { versionCompare } from "../model/version.ts";
 import type { Workspace } from "../model/workspace.ts";
 import { AgentLauncher } from "../surface/AgentList.tsx";
@@ -789,6 +795,23 @@ export function Settings({
   const keyboard = (
     <div className="hd-settings-pane">
       <div className="hd-card-group">
+        <div className="hd-toggle-row hd-toggle-row-static">
+          <span>{t("touchBarSetting")}</span>
+          <div className="hd-segmented" role="radiogroup" aria-label={t("touchBarSetting")}>
+            {TOUCH_BAR_MODES.map((mode: TouchBarMode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={prefs.touchBar === mode}
+                aria-pressed={prefs.touchBar === mode}
+                onClick={() => change({ touchBar: mode })}
+              >
+                {t(`touchBar.${mode}` as MessageKey)}
+              </button>
+            ))}
+          </div>
+        </div>
         <ToggleRow
           label={t("macOptionIsMeta")}
           checked={!!prefs.macOptionIsMeta}

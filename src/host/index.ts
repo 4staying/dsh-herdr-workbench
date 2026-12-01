@@ -60,6 +60,8 @@ export interface HostOptions {
     signal: AbortSignal,
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
   timeoutMs?: number;
+  /** How long to keep an idle `hc connect` child warm after its last viewer detaches. */
+  idleMs?: number;
   latestRelease?: (signal: AbortSignal) => Promise<{ version: string; generation: number }>;
   discoverCandidates?: (
     configured: string | undefined,
@@ -352,7 +354,7 @@ export class HerdrHost {
               this.current?.close();
               this.current = undefined;
             }
-          }, 50);
+          }, this.options.idleMs ?? 50);
           this.idle.unref?.();
         }
       },

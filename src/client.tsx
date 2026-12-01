@@ -31,6 +31,9 @@ export async function apply(ctx: any) {
   const lifetime = new AbortController();
   ctx.effect(() => () => {
     lifetime.abort();
+    if (typeof document !== "undefined") {
+      document.getElementById("hd-workbench-styles")?.remove();
+    }
   });
   ctx.effect(() => ctx.locale.register(panel, "en", en));
   ctx.effect(() => ctx.locale.register(panel, "zh", zh));

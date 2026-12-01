@@ -19,11 +19,14 @@ test("untrusted stored preferences keep defaults for wrong types and out-of-rang
     { alerts: "yes" },
     { theme: "neon-invalid" },
     { theme: 123 },
+    { touchBar: "always" },
+    { touchBar: 123 },
     { keys: "nope" },
     { keys: { global: 5 } },
   ]) {
     const p = cleanPrefs(raw);
     assert.equal(p.theme, base.theme);
+    assert.equal(p.touchBar, base.touchBar);
     assert.ok(p.zoom >= 0.5 && p.zoom <= 3, `zoom ${p.zoom}`);
     assert.ok(p.fontSize! >= 7 && p.fontSize! <= 60);
     assert.ok(p.lineHeight! >= 1 && p.lineHeight! <= 2);
@@ -39,6 +42,7 @@ test("valid stored values are preserved and the key map is validated", () => {
   };
   const p = cleanPrefs({
     theme: "warm-dark",
+    touchBar: "on",
     zoom: 1.4,
     fontSize: 18,
     lineHeight: 1.2,
@@ -55,6 +59,7 @@ test("valid stored values are preserved and the key map is validated", () => {
     keys,
   });
   assert.equal(p.theme, "warm-dark");
+  assert.equal(p.touchBar, "on");
   assert.equal(p.zoom, 1.4);
   assert.equal(p.fontSize, 18);
   assert.equal(p.fontWeight, 600);
