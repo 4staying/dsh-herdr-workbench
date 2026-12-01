@@ -1,21 +1,33 @@
-import { z } from "zod";
+import {
+  array,
+  boolean,
+  custom,
+  discriminatedUnion,
+  enum as zEnum,
+  literal,
+  number,
+  partialRecord,
+  strictObject,
+  string,
+  tuple,
+  uuid,
+  type infer as ZodInfer,
+  type ZodType,
+} from "zod";
 export const pkg = "@local/dsh-herdr-workbench",
   ns = "herdrWorkbench";
 const controls = /[\u0000-\u001f\u007f-\u009f]/u;
-const str = z
-    .string()
+const str = string()
     .max(8192)
     .refine((s) => !s.includes("\0")),
-  machine = z
-    .string()
+  machine = string()
     .max(255)
     .refine(
       (s) =>
         s === "" || (s.trim() === s && !s.startsWith("-") && !s.includes("/") && !controls.test(s)),
       "Invalid machine name",
     );
-const terminal = z
-  .string()
+const terminal = string()
   .min(1)
   .max(512)
   .refine((s) => {
@@ -29,8 +41,8 @@ const terminal = z
     const id = parts.at(-1)!;
     return id.length > 0 && id.length <= 64 && !id.startsWith("-") && !/\s/.test(id);
   }, "Invalid terminal address");
-const obj = z.strictObject,
-  integer = z.number().int().safe().nonnegative(),
+const obj = strictObject,
+  integer = number().int().safe().nonnegative(),
   dimension = integer.min(1).max(65535);
 type Json = null | boolean | string | number | Json[] | { [k: string]: Json };
 // z.record/z.json rebuild objects and may silently drop keys such as __proto__.
@@ -46,31 +58,30 @@ function isJson(x: unknown, depth = 0): x is Json {
     Object.values(x).every((a) => isJson(a, depth + 1))
   );
 }
-const json = z.custom<Json>(isJson, "Expected lossless JSON"),
-  dict = z.custom<Record<string, Json>>(
+const json = custom<Json>(isJson, "Expected lossless JSON"),
+  dict = custom<Record<string, Json>>(
     (x) => x !== null && !Array.isArray(x) && typeof x === "object" && isJson(x),
     "Expected lossless JSON object",
   );
 const base64 = (max: number) =>
-  z
-    .string()
+  string()
     .max(max)
     .refine((s) => s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s), "Invalid base64");
-export const uplink = z.discriminatedUnion("kind", [
+export const uplink = discriminatedUnion("kind", [
   obj({
-    kind: z.literal("input"),
+    kind: literal("input"),
     data: base64(48 * 1024),
-    automatic: z.boolean(),
+    automatic: boolean(),
   }),
-  obj({ kind: z.literal("resize"), cols: dimension, rows: dimension }),
-  obj({ kind: z.literal("focus"), active: z.boolean() }),
+  obj({ kind: literal("resize"), cols: dimension, rows: dimension }),
+  obj({ kind: literal("focus"), active: boolean() }),
   obj({
-    kind: z.literal("facts"),
+    kind: literal("facts"),
     display: obj({
-      fg: z.string().regex(/^#[0-9a-f]{6}$/i),
-      bg: z.string().regex(/^#[0-9a-f]{6}$/i),
-      cursor: z.string().regex(/^#[0-9a-f]{6}$/i),
-      cell: z.tuple([dimension.max(512), dimension.max(512)]),
+      fg: string().regex(/^#[0-9a-f]{6}$/i),
+      bg: string().regex(/^#[0-9a-f]{6}$/i),
+      cursor: string().regex(/^#[0-9a-f]{6}$/i),
+      cell: tuple([dimension.max(512), dimension.max(512)]),
     }),
   }),
 ]);
@@ -86,38 +97,38 @@ export const schemas = {
     cols: dimension,
     rows: dimension,
     display: obj({
-      fg: z.string().regex(/^#[0-9a-f]{6}$/i),
-      bg: z.string().regex(/^#[0-9a-f]{6}$/i),
-      cursor: z.string().regex(/^#[0-9a-f]{6}$/i),
-      cell: z.tuple([dimension.max(512), dimension.max(512)]),
+      fg: string().regex(/^#[0-9a-f]{6}$/i),
+      bg: string().regex(/^#[0-9a-f]{6}$/i),
+      cursor: string().regex(/^#[0-9a-f]{6}$/i),
+      cell: tuple([dimension.max(512), dimension.max(512)]),
     }).optional(),
   }),
   docGet: obj({ machine }),
   docSet: obj({ machine, version: integer, value: dict }),
   run: obj({
     machine,
-    follow: z.boolean().optional(),
+    follow: boolean().optional(),
     cwd: str.optional(),
-    argv: z.array(str).min(1).max(256).optional(),
+    argv: array(str).min(1).max(256).optional(),
     task: str.optional(),
     space: str,
     tab: str,
   }),
   label: obj({
     terminal,
-    labels: z.partialRecord(
-      z.enum(["herdr.space", "herdr.tab", "herdr.seen", "herdr.pinned", "herdr.right-click"]),
+    labels: partialRecord(
+      zEnum(["herdr.space", "herdr.tab", "herdr.seen", "herdr.pinned", "herdr.right-click"]),
       str,
     ),
   }),
-  keep: obj({ terminal, kept: z.boolean() }),
+  keep: obj({ terminal, kept: boolean() }),
   kill: obj({
     terminal,
-    mode: z.enum(["close", "explicit"]).optional(),
-    placed: z.array(terminal).max(20000).optional(),
+    mode: zEnum(["close", "explicit"]).optional(),
+    placed: array(terminal).max(20000).optional(),
   }),
   sshHosts: obj({}),
-  coreCandidates: obj({ refresh: z.boolean().optional() }),
+  coreCandidates: obj({ refresh: boolean().optional() }),
   selectCore: obj({ path: str }),
   coreStatus: obj({}),
   checkCoreUpdate: obj({}),
@@ -129,26 +140,23 @@ export const schemas = {
   coreUpdate: obj({}),
   installedAgents: obj({
     machine,
-    commands: z
-      .array(
-        z
-          .string()
-          .min(1)
-          .max(1024)
-          .refine((s) => !s.startsWith("-") && !controls.test(s), "Invalid agent executable"),
-      )
-      .max(128),
+    commands: array(
+      string()
+        .min(1)
+        .max(1024)
+        .refine((s) => !s.startsWith("-") && !controls.test(s), "Invalid agent executable"),
+    ).max(128),
   }),
   folders: obj({ machine, path: str }),
   pasteFile: obj({ terminal, name: str, data: base64(16 * 1024 * 1024) }),
-  screen: obj({ id: z.uuid() }),
+  screen: obj({ id: uuid() }),
   screens: obj({}),
-  execute: obj({ id: z.uuid(), command: str, args: dict }),
-  reply: obj({ id: z.uuid(), ticket: z.uuid(), ok: z.boolean(), value: json }),
+  execute: obj({ id: uuid(), command: str, args: dict }),
+  reply: obj({ id: uuid(), ticket: uuid(), ok: boolean(), value: json }),
 };
 export type Method = keyof typeof schemas;
-export type Input<K extends Method> = z.infer<(typeof schemas)[K]>;
-const codec = (typeSymbol: string, schema: z.ZodType) => ({
+export type Input<K extends Method> = ZodInfer<(typeof schemas)[K]>;
+const codec = (typeSymbol: string, schema: ZodType) => ({
   mode: "strict",
   typeSymbol,
   create: () => schema,

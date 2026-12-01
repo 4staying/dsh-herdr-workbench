@@ -65,8 +65,8 @@ export async function* bridge(
   } finally {
     signal.removeEventListener("abort", stop);
     link.detach();
-    void it.return?.();
-    void pump;
+    void it.return?.().catch?.(() => {});
+    void pump.catch(() => {});
   }
 }
 export default class HerdrWorkbench extends TypertRemoteService {

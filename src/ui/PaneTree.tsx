@@ -126,15 +126,24 @@ export const NodeView = React.memo(function NodeView({
                 const prevId = list[i - 1].id;
                 const nextId = c.id;
                 let latestDelta = 0;
-                const onMove = (ev: PointerEvent) => {
-                  latestDelta = (vertical ? ev.clientY : ev.clientX) - startPos;
+                let dragFrame = 0;
+                const applyPreview = () => {
+                  dragFrame = 0;
                   if (total > 48) {
                     const nextFirst = Math.max(24, Math.min(total - 24, firstPx + latestDelta));
                     prevEl.style.flex = `0 0 ${nextFirst}px`;
                     nextEl.style.flex = `0 0 ${total - nextFirst}px`;
                   }
                 };
+                const onMove = (ev: PointerEvent) => {
+                  latestDelta = (vertical ? ev.clientY : ev.clientX) - startPos;
+                  if (!dragFrame) dragFrame = requestAnimationFrame(applyPreview);
+                };
                 const cleanup = () => {
+                  if (dragFrame) {
+                    cancelAnimationFrame(dragFrame);
+                    dragFrame = 0;
+                  }
                   window.removeEventListener("pointermove", onMove);
                   window.removeEventListener("pointerup", onUp);
                   window.removeEventListener("pointercancel", onCancel);

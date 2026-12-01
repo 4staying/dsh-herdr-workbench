@@ -4,14 +4,16 @@ import type { IBuffer, Terminal } from "@xterm/xterm";
  * Set only the persistence bit for such SGRs; the normal parser still handles
  * all colors/styles. Do not patch a global prototype or change the glyph. */
 export function retainKittyPlacementColors(term: Terminal) {
+  const inputHandler = (
+    term as unknown as { _core?: { _inputHandler?: { getAttrData(): { bg: number } } } }
+  )._core?._inputHandler;
   return term.parser.registerCsiHandler({ final: "m" }, (params) => {
-    for (let i = 0; i < params.length; i++) {
+    const len = params.length;
+    if (!len || !inputHandler) return false;
+    for (let i = 0; i < len; i++) {
       const p = params[i];
       if (p === 58 || (Array.isArray(p) && p[0] === 58)) {
-        const core = (
-          term as unknown as { _core: { _inputHandler: { getAttrData(): { bg: number } } } }
-        )._core;
-        core._inputHandler.getAttrData().bg |= 0x10000000;
+        inputHandler.getAttrData().bg |= 0x10000000;
         break;
       }
     }

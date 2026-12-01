@@ -127,65 +127,104 @@ export async function listBinaries(d: Discovery): Promise<CandidateDiscoveryResu
       return p;
     }
   };
-  const inspectFile = async (p: string, source: CoreCandidateSource) => {
-    if (!isAbsolute(p) || visitedPaths.has(p)) return false;
-    visitedPaths.add(p);
-    const resolved = await resolveReal(p);
-    if (resolvedOutcomes.has(resolved)) {
-      const existing = resolvedOutcomes.get(resolved);
-      if (existing && p !== existing.path && !existing.aliases.includes(p))
-        existing.aliases.push(p);
-      return !!existing;
+  const scanBatch = async (
+    items: Array<{ path: string; source: CoreCandidateSource }>,
+  ): Promise<boolean[]> => {
+    const unique: Array<{ path: string; source: CoreCandidateSource }> = [];
+    for (const item of items) {
+      if (!isAbsolute(item.path) || visitedPaths.has(item.path)) continue;
+      visitedPaths.add(item.path);
+      unique.push(item);
     }
-    const raw = await d.version(p);
-    const match = typeof raw === "string" ? HC_VERSION_RE.exec(raw.trim()) : null;
-    if (!match) {
-      resolvedOutcomes.set(resolved, null);
-      return false;
+    if (!unique.length) return [];
+    const resolvedList = await Promise.all(unique.map((u) => resolveReal(u.path)));
+    const pendingByResolved = new Map<
+      string,
+      { path: string; resolved: string; source: CoreCandidateSource; aliases: string[] }
+    >();
+    const toProbe: Array<{
+      path: string;
+      resolved: string;
+      source: CoreCandidateSource;
+      aliases: string[];
+    }> = [];
+    for (let i = 0; i < unique.length; i++) {
+      const item = unique[i]!;
+      const resolved = resolvedList[i]!;
+      if (resolvedOutcomes.has(resolved)) {
+        const existing = resolvedOutcomes.get(resolved);
+        if (existing && item.path !== existing.path && !existing.aliases.includes(item.path))
+          existing.aliases.push(item.path);
+        continue;
+      }
+      const queued = pendingByResolved.get(resolved);
+      if (queued) {
+        if (item.path !== queued.path && !queued.aliases.includes(item.path))
+          queued.aliases.push(item.path);
+        continue;
+      }
+      const entry = { path: item.path, resolved, source: item.source, aliases: [] };
+      pendingByResolved.set(resolved, entry);
+      toProbe.push(entry);
     }
-    const candidate: CoreCandidate = {
-      path: p,
-      resolvedPath: resolved,
-      version: match[1]!,
-      source,
-      origin: inferOrigin(p, resolved, source, d.home),
-      aliases: [],
-    };
-    resolvedOutcomes.set(resolved, candidate);
-    found.push(candidate);
-    return true;
+    const rawVersions = await Promise.all(toProbe.map((entry) => d.version(entry.path)));
+    const matched: boolean[] = [];
+    for (let i = 0; i < toProbe.length; i++) {
+      const entry = toProbe[i]!;
+      const raw = rawVersions[i];
+      const match = typeof raw === "string" ? HC_VERSION_RE.exec(raw.trim()) : null;
+      if (!match) {
+        resolvedOutcomes.set(entry.resolved, null);
+        matched.push(false);
+        continue;
+      }
+      const candidate: CoreCandidate = {
+        path: entry.path,
+        resolvedPath: entry.resolved,
+        version: match[1]!,
+        source: entry.source,
+        origin: inferOrigin(entry.path, entry.resolved, entry.source, d.home),
+        aliases: entry.aliases,
+      };
+      resolvedOutcomes.set(entry.resolved, candidate);
+      found.push(candidate);
+      matched.push(true);
+    }
+    return matched;
   };
   const win = d.platform === "win32",
     sep = win ? ";" : ":";
   const usual = usualDirs(d);
   const defaultNames = win ? ["herdr-core.exe", "hc.exe"] : ["herdr-core", "hc"];
   const configuredAbsolute = Boolean(d.configured && isAbsolute(dir(d.configured)));
+  const loginPromise = win ? Promise.resolve<string | null>(null) : d.loginPath();
   if (configuredAbsolute && d.configured) {
     const p = dir(d.configured);
-    if (!(await inspectFile(p, "configured")))
+    const [ok] = await scanBatch([{ path: p, source: "configured" }]);
+    if (!ok)
       configuredError = "Configured herdr-core path is missing or does not report an hc version";
   }
   const names =
     d.configured && !configuredAbsolute
       ? [d.configured, ...defaultNames.filter((n) => n !== d.configured)]
       : defaultNames;
-  const scan = async (places: string[], source: CoreCandidateSource) => {
+  const collect = (places: string[], source: CoreCandidateSource) => {
+    const out: Array<{ path: string; source: CoreCandidateSource }> = [];
     for (const place of places) {
       if (!isAbsolute(place)) continue;
       for (const name of names) {
         const p = join(place, name);
         const effSource =
           d.configured && !configuredAbsolute && name === d.configured ? "configured" : source;
-        await inspectFile(p, effSource);
+        out.push({ path: p, source: effSource });
       }
     }
+    return out;
   };
-  const loginPromise = win ? Promise.resolve<string | null>(null) : d.loginPath();
-  await scan(d.path.split(sep), "path");
-  await scan(usual, "usual");
+  await scanBatch([...collect(d.path.split(sep), "path"), ...collect(usual, "usual")]);
   if (!win) {
     const login = (await loginPromise) ?? "";
-    if (login) await scan(login.split(sep), "login");
+    if (login) await scanBatch(collect(login.split(sep), "login"));
   }
   return { candidates: found, configuredError };
 }

@@ -304,6 +304,14 @@ export const TerminalPane = React.memo(
     prev.attach === next.attach &&
     prev.pasteFiles === next.pasteFiles &&
     prev.liveAddresses === next.liveAddresses &&
+    prev.onFocus === next.onFocus &&
+    prev.onContextMenu === next.onContextMenu &&
+    prev.registerCommands === next.registerCommands &&
+    prev.onViewed === next.onViewed &&
+    prev.onShortcut === next.onShortcut &&
+    prev.onPeek === next.onPeek &&
+    prev.onPathLink === next.onPathLink &&
+    prev.onStatus === next.onStatus &&
     sameSettings(prev.settings, next.settings),
 );
 function TerminalView(props: TerminalPaneProps) {
@@ -444,7 +452,13 @@ function TerminalView(props: TerminalPaneProps) {
       if (dom.signal.aborted) return;
       const w = el!.clientWidth,
         h = el!.clientHeight;
-      if (w < 48 || h < 24) return;
+      if (w < 48 || h < 24) {
+        if (force) {
+          lastMeasuredW = 0;
+          lastMeasuredH = 0;
+        }
+        return;
+      }
       if (!force && w === lastMeasuredW && h === lastMeasuredH) return;
       lastMeasuredW = w;
       lastMeasuredH = h;
@@ -626,8 +640,12 @@ function TerminalView(props: TerminalPaneProps) {
       }
       const buf = term.buffer.active;
       if (buf.type !== "normal") return;
-      if (savedAtBottom) term.scrollToBottom();
-      else term.scrollToLine(Math.min(savedViewportY, buf.baseY));
+      if (savedAtBottom) {
+        if (buf.viewportY < buf.baseY) term.scrollToBottom();
+      } else {
+        const target = Math.min(savedViewportY, buf.baseY);
+        if (buf.viewportY !== target) term.scrollToLine(target);
+      }
     };
     const pendingWrites = new Set<() => void>();
     const write = (bytes: Uint8Array | string) =>
@@ -902,7 +920,7 @@ function TerminalView(props: TerminalPaneProps) {
           latest.current.onStatus?.(address, event.kind, event.message);
           view();
         };
-        if (coalescer.hasPending) void coalescer.flush().finally(applyEnd);
+        if (coalescer.isBusy) void coalescer.flush().finally(applyEnd);
         else applyEnd();
       },
     });
@@ -918,7 +936,9 @@ function TerminalView(props: TerminalPaneProps) {
       if (viewed) latest.current.onViewed?.(address, false);
       coalescer.dispose();
       session.dispose();
-      for (const done of pendingWrites) done();
+      const pending = [...pendingWrites];
+      pendingWrites.clear();
+      for (const done of pending) done();
       for (const sub of subs) sub.dispose();
       search.dispose();
       term.dispose();
@@ -934,8 +954,8 @@ function TerminalView(props: TerminalPaneProps) {
     prevVisible.current = isVisible;
     if (!r) return;
     if (becameVisible) {
-      const flushed = r.flushHidden();
       r.measure();
+      const flushed = r.flushHidden();
       r.restoreScroll();
       void flushed.then(() => {
         if (latest.current.visible !== false) ref.current?.restoreScroll();
@@ -950,9 +970,29 @@ function TerminalView(props: TerminalPaneProps) {
     if (!r || r.appliedSettingsKey === settingsKey) return;
     r.appliedSettingsKey = settingsKey;
     const options = appearance(props.settings);
-    Object.assign(r.term.options, options);
-    r.term.options.letterSpacing = letterSpacingOf(options, props.settings?.cellWidth);
-    r.measure(true);
+    const nextLetterSpacing = letterSpacingOf(options, props.settings?.cellWidth);
+    const cur = r.term.options;
+    let geometryChanged = false;
+    for (const [k, v] of Object.entries(options) as Array<
+      [keyof typeof options, (typeof options)[keyof typeof options]]
+    >) {
+      if (cur[k] !== v) {
+        (cur as Record<string, unknown>)[k] = v;
+        if (
+          k === "fontSize" ||
+          k === "fontFamily" ||
+          k === "lineHeight" ||
+          k === "fontWeight" ||
+          k === "fontWeightBold"
+        )
+          geometryChanged = true;
+      }
+    }
+    if (cur.letterSpacing !== nextLetterSpacing) {
+      cur.letterSpacing = nextLetterSpacing;
+      geometryChanged = true;
+    }
+    if (geometryChanged) r.measure(true);
   }, [settingsKey, attempt]);
   React.useEffect(() => {
     const r = ref.current;

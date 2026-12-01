@@ -145,14 +145,21 @@ export function agentGroups(
     const status = statusOf(t, tracked.get(t.address)?.seen),
       children: AgentNode[] = [];
     const visited = new Set([t.address]);
-    const stack = (kids.get(t.address) ?? []).map((term) => ({ term, depth: 1 })).reverse();
+    const stack: Array<{ term: SurfaceTerminal; depth: number }> = [];
+    const rootKids = kids.get(t.address);
+    if (rootKids) {
+      for (let j = rootKids.length - 1; j >= 0; j--) stack.push({ term: rootKids[j]!, depth: 1 });
+    }
     while (stack.length) {
       const n = stack.pop()!;
       if (visited.has(n.term.address)) continue;
       visited.add(n.term.address);
       children.push({ ...n, status: statusOf(n.term, tracked.get(n.term.address)?.seen) });
-      for (const child of [...(kids.get(n.term.address) ?? [])].reverse())
-        stack.push({ term: child, depth: n.depth + 1 });
+      const nextKids = kids.get(n.term.address);
+      if (nextKids) {
+        for (let j = nextKids.length - 1; j >= 0; j--)
+          stack.push({ term: nextKids[j]!, depth: n.depth + 1 });
+      }
     }
     const root = {
       term: t,
@@ -261,14 +268,21 @@ export function backgroundTerminals(
     const status = statusOf(t, tracked.get(t.address)?.seen),
       children: AgentNode[] = [];
     const visited = new Set([t.address]);
-    const stack = (kids.get(t.address) ?? []).map((term) => ({ term, depth: 1 })).reverse();
+    const stack: Array<{ term: SurfaceTerminal; depth: number }> = [];
+    const rootKids = kids.get(t.address);
+    if (rootKids) {
+      for (let j = rootKids.length - 1; j >= 0; j--) stack.push({ term: rootKids[j]!, depth: 1 });
+    }
     while (stack.length) {
       const n = stack.pop()!;
       if (visited.has(n.term.address)) continue;
       visited.add(n.term.address);
       children.push({ ...n, status: statusOf(n.term, tracked.get(n.term.address)?.seen) });
-      for (const child of [...(kids.get(n.term.address) ?? [])].reverse())
-        stack.push({ term: child, depth: n.depth + 1 });
+      const nextKids = kids.get(n.term.address);
+      if (nextKids) {
+        for (let j = nextKids.length - 1; j >= 0; j--)
+          stack.push({ term: nextKids[j]!, depth: n.depth + 1 });
+      }
     }
     const root: AgentRoot = {
       term: t,

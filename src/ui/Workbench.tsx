@@ -1,7 +1,7 @@
 import * as React from "react";
 import doneSound from "../assets/herdr/sounds/done.mp3";
 import requestSound from "../assets/herdr/sounds/request.mp3";
-import bundledPrograms from "../assets/herdr/programs.json";
+import bundledPrograms from "../assets/herdr/programs.json" with { type: "json" };
 import { Api } from "../api.ts";
 import {
   createTranslator,
@@ -30,7 +30,13 @@ import {
 import { act, type Args, type Controls } from "../model/actions.ts";
 import { expandBinding, resolveKey } from "../model/keymap.ts";
 import { cleanPrefs, defaults, WORKBENCH_THEMES, type Prefs } from "../model/prefs.ts";
-import { dismissToast, enqueueToast, type Toast } from "../model/toast.ts";
+import {
+  dismissToast,
+  enqueueToast,
+  pruneToasts,
+  TOAST_TTL_MS,
+  type Toast,
+} from "../model/toast.ts";
 import { Workspace, where } from "../model/workspace.ts";
 import { WarmTabPool } from "../model/warm-pool.ts";
 import {
@@ -80,7 +86,25 @@ import { NodeView } from "./PaneTree.tsx";
 import { Launcher, Machines, Palette, Settings, Updates } from "./Panels.tsx";
 import css from "./workbench.css";
 
+const pendingLocalSaves = new Map<string, unknown>();
+let localSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let localSaveHooked = false;
+function flushPersisted() {
+  if (localSaveTimer !== undefined) {
+    clearTimeout(localSaveTimer);
+    localSaveTimer = undefined;
+  }
+  if (!pendingLocalSaves.size) return;
+  for (const [k, v] of pendingLocalSaves) {
+    try {
+      localStorage.setItem("herdr." + k, JSON.stringify(v));
+    } catch {}
+  }
+  pendingLocalSaves.clear();
+}
+
 function stored<T>(k: string, f: T): T {
+  if (pendingLocalSaves.has(k)) return pendingLocalSaves.get(k) as T;
   try {
     return JSON.parse(localStorage.getItem("herdr." + k) ?? "null") ?? f;
   } catch {
@@ -89,9 +113,15 @@ function stored<T>(k: string, f: T): T {
 }
 
 function persist(k: string, v: unknown) {
-  try {
-    localStorage.setItem("herdr." + k, JSON.stringify(v));
-  } catch {}
+  pendingLocalSaves.set(k, v);
+  if (!localSaveHooked && typeof window !== "undefined") {
+    localSaveHooked = true;
+    window.addEventListener("pagehide", flushPersisted);
+  }
+  if (localSaveTimer === undefined) {
+    localSaveTimer = setTimeout(flushPersisted, 100);
+    (localSaveTimer as unknown as { unref?: () => void }).unref?.();
+  }
 }
 
 const txt = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -187,6 +217,102 @@ function hasRegionKind(r: ChromeRegion | null, kind: string): boolean {
 
 const WorkbenchStyles = React.memo(function WorkbenchStyles() {
   return <style>{css + "\n" + XTERM_CSS}</style>;
+});
+
+interface BoundTerminalProps {
+  address: string;
+  paneId?: string;
+  machine: string;
+  viewer: string;
+  tabActive: boolean;
+  paneHidden: boolean;
+  focused: boolean;
+  visible: boolean;
+  live: readonly string[];
+  prefs: Prefs;
+  rightClick: "menu" | "program";
+  api: Api;
+  w: Workspace;
+  onViewed: (address: string, on: boolean) => void;
+  onShortcut: (
+    ev: KeyboardEvent,
+    dispatch?: TerminalDispatch,
+  ) => "handled" | "terminal" | undefined;
+  onPeek: (address: string) => void;
+  onPathLink: (address: string, path: string) => Promise<void>;
+  register: (address: string, dispatch: TerminalDispatch) => () => void;
+  viewerCommands: React.RefObject<Map<string, TerminalDispatch>>;
+  focusAddr: React.RefObject<string | undefined>;
+  focusViewer: React.RefObject<{ key: string; address: string; model: boolean } | null>;
+  popupRef: React.RefObject<(name: string, args?: Args) => void>;
+}
+
+const BoundTerminal = React.memo(function BoundTerminal({
+  address,
+  paneId,
+  machine,
+  viewer,
+  tabActive,
+  paneHidden,
+  focused,
+  visible,
+  live,
+  prefs,
+  rightClick,
+  api,
+  w,
+  onViewed,
+  onShortcut,
+  onPeek,
+  onPathLink,
+  register,
+  viewerCommands,
+  focusAddr,
+  focusViewer,
+  popupRef,
+}: BoundTerminalProps) {
+  const registerCommands = React.useCallback(
+    (a: string, f: TerminalDispatch) => {
+      const remove = register(a, f);
+      viewerCommands.current.set(viewer, f);
+      return () => {
+        remove();
+        if (viewerCommands.current.get(viewer) === f) viewerCommands.current.delete(viewer);
+      };
+    },
+    [register, viewerCommands, viewer],
+  );
+  const onFocus = React.useCallback(() => {
+    if (!tabActive || paneHidden) return;
+    focusAddr.current = address;
+    focusViewer.current = { address, key: viewer, model: !!paneId };
+    if (paneId && w.selected(machine).p?.id !== paneId)
+      w.view({ type: "pane.focus", pane: paneId }, machine);
+  }, [tabActive, paneHidden, address, viewer, paneId, machine, w, focusAddr, focusViewer]);
+  const onContextMenu = React.useCallback(
+    (a: string) => popupRef.current("menu", { address: a, viewer, pane: paneId, machine }),
+    [popupRef, viewer, paneId, machine],
+  );
+  return (
+    <TerminalPane
+      key={address}
+      address={address}
+      attach={api.attach}
+      pasteFiles={api.pasteFiles}
+      focused={focused}
+      visible={visible}
+      liveAddresses={live}
+      onViewed={onViewed}
+      registerCommands={registerCommands}
+      onShortcut={onShortcut}
+      settings={prefs}
+      onPeek={onPeek}
+      onPathLink={onPathLink}
+      rightClick={rightClick}
+      onFocus={onFocus}
+      onContextMenu={onContextMenu}
+    />
+  );
 });
 
 interface TabLayerProps {
@@ -494,6 +620,23 @@ export function Workbench({
     M(name);
     D(args);
   };
+  const popupRef = React.useRef(popup);
+  popupRef.current = popup;
+  // Auto-prune expired agent attention toasts with a single timer (zero polling when empty).
+  React.useEffect(() => {
+    if (!toasts.length) return;
+    const now = Date.now();
+    let soonest = Infinity;
+    for (const item of toasts) {
+      const rem = item.at + TOAST_TTL_MS - now;
+      if (rem < soonest) soonest = rem;
+    }
+    const timer = setTimeout(
+      () => setToasts((prev) => pruneToasts(prev, Date.now())),
+      Math.max(50, soonest + 25),
+    );
+    return () => clearTimeout(timer);
+  }, [toasts]);
   const setPrefs = (p: Prefs) => {
     persist("preferences", p);
     F(p);
@@ -620,6 +763,7 @@ export function Workbench({
     })();
     if (sessionStorage.getItem("herdr.connected") === "true") void w.connect();
     return () => {
+      flushPersisted();
       askPending.current?.(null);
       w.disconnect();
     };
@@ -784,6 +928,8 @@ export function Workbench({
     ctx?: { machine: string; tabActive: boolean; paneHidden: boolean; activePaneId?: string },
   ) => {
     const machine = ctx?.machine ?? m;
+    const tabActive = ctx ? ctx.tabActive : true;
+    const paneHidden = ctx ? ctx.paneHidden : false;
     const isVisible =
       !modal &&
       !question &&
@@ -796,40 +942,34 @@ export function Workbench({
             ? ctx.tabActive && !ctx.paneHidden && ctx.activePaneId === pane?.id
             : p?.id === pane?.id)));
     return (
-      <TerminalPane
+      <BoundTerminal
         key={address}
         address={address}
-        attach={api.attach}
-        pasteFiles={api.pasteFiles}
+        paneId={pane?.id}
+        machine={machine}
+        viewer={viewer}
+        tabActive={tabActive}
+        paneHidden={paneHidden}
         focused={isFocused}
         visible={isVisible}
-        liveAddresses={live}
-        onViewed={onViewed}
-        registerCommands={(a, f) => {
-          const remove = register(a, f);
-          viewerCommands.current.set(viewer, f);
-          return () => {
-            remove();
-            if (viewerCommands.current.get(viewer) === f) viewerCommands.current.delete(viewer);
-          };
-        }}
-        onShortcut={stableShortcut}
-        settings={prefs}
-        onPeek={stablePeek}
-        onPathLink={stablePathLink}
+        live={live}
+        prefs={prefs}
         rightClick={
           rawByAddress.get(address)?.labels?.["herdr.right-click"] === "program"
             ? "program"
             : "menu"
         }
-        onFocus={() => {
-          if (ctx && (!ctx.tabActive || ctx.paneHidden)) return;
-          focusAddr.current = address;
-          focusViewer.current = { address, key: viewer, model: !!pane };
-          if (pane && w.selected(machine).p?.id !== pane.id)
-            w.view({ type: "pane.focus", pane: pane.id }, machine);
-        }}
-        onContextMenu={(a) => popup("menu", { address: a, viewer, pane: pane?.id, machine })}
+        api={api}
+        w={w}
+        onViewed={onViewed}
+        onShortcut={stableShortcut}
+        onPeek={stablePeek}
+        onPathLink={stablePathLink}
+        register={register}
+        viewerCommands={viewerCommands}
+        focusAddr={focusAddr}
+        focusViewer={focusViewer}
+        popupRef={popupRef}
       />
     );
   };
@@ -1018,7 +1158,7 @@ export function Workbench({
       });
     }
     return entries;
-  }, [online, activeTabKey, p?.id, w.revision, warmTick]);
+  }, [online, activeTabKey, p?.id, w.layoutRevision, warmTick]);
 
   // Schedule a single timer only when at least one inactive warm tab exists so
   // idle tabs are evicted after WARM_TAB_IDLE_MS without polling.
@@ -1392,7 +1532,6 @@ export function Workbench({
         terminals={w.terms}
         tracked={tracked}
         focused={peek ? peek.address : p ? addressOf(p) : null}
-        viewed={viewed}
         onOrder={onAgentOrder}
         onAction={action}
       />
@@ -1453,8 +1592,9 @@ export function Workbench({
         e.currentTarget.setPointerCapture(e.pointerId);
         el.dataset.resizing = "true";
         let latest = startWidth;
-        const onMove = (ev: PointerEvent) => {
-          latest = startWidth + (ev.clientX - startX);
+        let dragFrame = 0;
+        const applyPreview = () => {
+          dragFrame = 0;
           if (latest < 120) {
             el.dataset.snapRail = "true";
             el.style.flexBasis = "180px";
@@ -1463,7 +1603,15 @@ export function Workbench({
             el.style.flexBasis = `${Math.max(180, Math.min(380, latest))}px`;
           }
         };
+        const onMove = (ev: PointerEvent) => {
+          latest = startWidth + (ev.clientX - startX);
+          if (!dragFrame) dragFrame = requestAnimationFrame(applyPreview);
+        };
         const onUp = () => {
+          if (dragFrame) {
+            cancelAnimationFrame(dragFrame);
+            dragFrame = 0;
+          }
           delete el.dataset.resizing;
           delete el.dataset.snapRail;
           window.removeEventListener("pointermove", onMove);

@@ -858,11 +858,10 @@ export class HerdrHost {
           out = await this.probe(machine, winProbe(commands));
         else throw e;
       }
-      if (!out.split(/\r?\n/).includes("herdr-check-complete"))
+      const lines = out.split(/\r?\n/);
+      if (!lines.includes("herdr-check-complete"))
         throw new Error("Installed-agent check did not complete");
-      const found = commands.filter((c) =>
-        out.split(/\r?\n/).some((l) => l.endsWith(`herdr-has:${c}`)),
-      );
+      const found = commands.filter((c) => lines.some((l) => l.endsWith(`herdr-has:${c}`)));
       if (this.probes.size > 256) this.probes.clear();
       this.probes.set(machine, { at: Date.now(), commands: key, found });
       return found;
@@ -963,6 +962,7 @@ export class HerdrHost {
     this.knownMachines = [];
     this.born.clear();
     this.diagnostics.clear();
-    this.probes.clear();
+    this.repairCache.clear();
+    this.repairs.clear();
   }
 }

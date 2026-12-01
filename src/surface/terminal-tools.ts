@@ -20,28 +20,38 @@ export function resolveAddress(token: string, source: string, live: ReadonlySet<
     slash === -1 || token.includes("/") ? token : `${source.slice(0, slash)}/${token}`;
   return live.has(address) ? address : undefined;
 }
+const URL_PROTOCOLS = new Set([
+  "https:",
+  "http:",
+  "mailto:",
+  "ftp:",
+  "tel:",
+  "ssh:",
+  "git:",
+  "ipfs:",
+  "ipns:",
+  "gemini:",
+  "gopher:",
+  "news:",
+  "magnet:",
+  "vscode:",
+  "cursor:",
+]);
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const LINK_TOKEN_RE = /(?:[a-z][a-z0-9+.-]+:(?:\/\/)?[^\s<>"'`]+|(?:[\p{L}\p{N}~_$@./-])+)/giu;
+const LINK_PATH_RE = /^(?:file:\/\/|\.\.?\/|~\/|\/(?!\/)|\$\w+\/)/;
+function countChar(s: string, ch: string) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) if (s[i] === ch) n++;
+  return n;
+}
 export function externalUrl(s: string) {
+  const colon = s.indexOf(":");
+  if (colon <= 0 || URL_CONTROL_RE.test(s)) return undefined;
+  if (!URL_PROTOCOLS.has(s.slice(0, colon + 1).toLowerCase())) return undefined;
   try {
     const u = new URL(s);
-    return [
-      "https:",
-      "http:",
-      "mailto:",
-      "ftp:",
-      "tel:",
-      "ssh:",
-      "git:",
-      "ipfs:",
-      "ipns:",
-      "gemini:",
-      "gopher:",
-      "news:",
-      "magnet:",
-      "vscode:",
-      "cursor:",
-    ].includes(u.protocol) && !/[\u0000-\u001f\u007f]/.test(s)
-      ? u.href
-      : undefined;
+    return URL_PROTOCOLS.has(u.protocol) ? u.href : undefined;
   } catch {
     return undefined;
   }
@@ -60,15 +70,23 @@ export function terminalLinks(
 ): SurfaceLink[] {
   const out: SurfaceLink[] = [];
   // Consume the entire token, so t7 inside /tmp/t7 or a URL never resolves as an agent.
-  const token = /(?:[a-z][a-z0-9+.-]+:(?:\/\/)?[^\s<>"'`]+|(?:[\p{L}\p{N}~_$@./-])+)/giu;
-  for (const m of text.matchAll(token)) {
-    const raw = m[0].replace(/[.,;:!?]+$/u, "").replace(/[)\]]+$/u, (s) => {
-      let n = 0;
-      for (const c of s) {
-        const o = c === ")" ? "(" : "[";
-        if (m[0].split(c).length > m[0].split(o).length) n++;
+  for (const m of text.matchAll(LINK_TOKEN_RE)) {
+    const tokenText = m[0];
+    const raw = tokenText.replace(/[.,;:!?]+$/u, "").replace(/[)\]]+$/u, (s) => {
+      let excessParen = Math.max(0, countChar(tokenText, ")") - countChar(tokenText, "("));
+      let excessBracket = Math.max(0, countChar(tokenText, "]") - countChar(tokenText, "["));
+      let end = s.length;
+      while (end > 0) {
+        const c = s[end - 1];
+        if (c === ")" && excessParen > 0) {
+          excessParen--;
+          end--;
+        } else if (c === "]" && excessBracket > 0) {
+          excessBracket--;
+          end--;
+        } else break;
       }
-      return s.slice(n);
+      return s.slice(0, end);
     });
     const value = raw.replace(/^\.+(?=[\p{L}\p{N}_])/u, ""),
       start = m.index! + raw.length - value.length;
@@ -77,7 +95,7 @@ export function terminalLinks(
     if (url) out.push({ kind: "url", value: url, start: m.index!, end: m.index! + raw.length });
     else if (address)
       out.push({ kind: "address", value: address, start, end: start + value.length });
-    else if (paths && /^(?:file:\/\/|\.\.?\/|~\/|\/(?!\/)|\$\w+\/)/.test(raw))
+    else if (paths && LINK_PATH_RE.test(raw))
       out.push({ kind: "path", value: raw, start: m.index!, end: m.index! + raw.length });
   }
   return out;

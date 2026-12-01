@@ -1,6 +1,20 @@
-import { build } from "esbuild";
+import { build, transform, type Plugin } from "esbuild";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+const minifyCssText: Plugin = {
+  name: "minify-css-text",
+  setup(b) {
+    b.onLoad({ filter: /\.css$/ }, async (args) => {
+      const source = await readFile(args.path, "utf8");
+      const out = await transform(source, {
+        loader: "css",
+        minify: true,
+        target: "chrome128",
+      });
+      return { contents: out.code, loader: "text" };
+    });
+  },
+};
 const docs = await readFile("src/assets/herdr/commands.md", "utf8");
 const commands = Object.fromEntries(
   [...docs.matchAll(/^## `([^`]+)`\n\n([^\n]+)([\s\S]*?)(?=^## |(?![\s\S]))/gm)].map((m) => [
@@ -43,7 +57,8 @@ await Promise.all([
     format: "cjs",
     platform: "browser",
     target: "chrome128",
-    loader: { ".css": "text", ".md": "text", ".mp3": "dataurl" },
+    loader: { ".md": "text", ".mp3": "dataurl" },
+    plugins: [minifyCssText],
     external: ["react"],
     define: { "process.env.NODE_ENV": '"production"' },
     minify: true,

@@ -17,6 +17,7 @@ export class HiddenWriteCoalescer {
   private bufferedBytes = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private chain: Promise<void> = Promise.resolve();
+  private active = 0;
   private disposed = false;
 
   constructor(deliver: (bytes: Uint8Array) => Promise<void>, options: WriteCoalescerOptions = {}) {
@@ -29,6 +30,25 @@ export class HiddenWriteCoalescer {
     return this.chunks.length > 0;
   }
 
+  get isBusy() {
+    return this.chunks.length > 0 || this.active > 0;
+  }
+
+  private enqueue(bytes: Uint8Array): Promise<void> {
+    this.active++;
+    const run = this.chain.then(async () => {
+      try {
+        if (!this.disposed) await this.deliver(bytes);
+      } finally {
+        this.active--;
+      }
+    });
+    // Keep the internal FIFO chain healthy even if one delivery throws so
+    // subsequent terminal output is never permanently silenced.
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
   push(bytes: Uint8Array, hidden: boolean): Promise<void> {
     if (this.disposed || !bytes.byteLength) return Promise.resolve();
     if (!hidden) {
@@ -37,8 +57,7 @@ export class HiddenWriteCoalescer {
         this.bufferedBytes += bytes.byteLength;
         return this.flush();
       }
-      this.chain = this.chain.then(() => (this.disposed ? undefined : this.deliver(bytes)));
-      return this.chain;
+      return this.enqueue(bytes);
     }
 
     this.chunks.push(bytes);
@@ -49,7 +68,7 @@ export class HiddenWriteCoalescer {
     if (this.timer === undefined) {
       this.timer = setTimeout(() => {
         this.timer = undefined;
-        void this.flush();
+        void this.flush().catch(() => {});
       }, this.delayMs);
       (this.timer as unknown as { unref?: () => void }).unref?.();
     }
@@ -63,8 +82,7 @@ export class HiddenWriteCoalescer {
     }
     if (this.disposed || !this.chunks.length) return this.chain;
     const packed = this.takePacked();
-    this.chain = this.chain.then(() => (this.disposed ? undefined : this.deliver(packed)));
-    return this.chain;
+    return this.enqueue(packed);
   }
 
   dispose() {

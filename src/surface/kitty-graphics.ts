@@ -89,8 +89,21 @@ export class KittyFramer {
           continue;
         }
         if (!this.drop) {
-          if (this.body.length < 65536 && b >= 32 && b < 127) this.body += String.fromCharCode(b);
-          else {
+          let end = i;
+          while (end < bytes.length) {
+            const c = bytes[end]!;
+            if (c < 32 || c >= 127) break;
+            end++;
+          }
+          if (end > i) {
+            if (this.body.length + (end - i) <= 65536) {
+              this.body += ascii.decode(bytes.subarray(i, end));
+            } else {
+              this.drop = true;
+              this.body = "";
+            }
+            i = end - 1;
+          } else {
             this.drop = true;
             this.body = "";
           }
@@ -427,9 +440,14 @@ export function graphicsLayer(term: Terminal, reply: (s: string) => void) {
     model = new KittyImages(term, reply);
   const subs: IDisposable[] = [];
   let canvas: HTMLCanvasElement | undefined,
+    screenEl: HTMLElement | null = null,
     raf = 0,
     destroyed = false;
-  const screen = () => term.element?.querySelector<HTMLElement>(".xterm-screen");
+  const screen = () => {
+    if (screenEl && screenEl.isConnected) return screenEl;
+    screenEl = term.element?.querySelector<HTMLElement>(".xterm-screen") ?? null;
+    return screenEl;
+  };
   const size = () => {
     const s = screen();
     return { w: s?.clientWidth || term.cols * 8, h: s?.clientHeight || term.rows * 16 };
@@ -442,6 +460,11 @@ export function graphicsLayer(term: Terminal, reply: (s: string) => void) {
   function draw() {
     raf = 0;
     if (destroyed || (!model.placements.length && !canvas)) return;
+    if (!model.placements.length) {
+      canvas?.remove();
+      canvas = undefined;
+      return;
+    }
     const s = screen();
     if (!s) return;
     if (!canvas) {
@@ -496,12 +519,23 @@ export function graphicsLayer(term: Terminal, reply: (s: string) => void) {
       );
     };
     for (const p of direct) if (p.z < 0) paint(p);
-    if (places.some((p) => p.virtual)) {
+    let virtualById: Map<number, DirectPlacement[]> | undefined;
+    for (const p of places) {
+      if (!p.virtual) continue;
+      virtualById ??= new Map();
+      const bucket = virtualById.get(p.id);
+      if (bucket) bucket.push(p);
+      else virtualById.set(p.id, [p]);
+    }
+    if (virtualById) {
       for (const run of placeholderRuns(buf, term.cols, term.rows)) {
-        const im = model.images.get(run.image),
-          p = places.find(
-            (v) => v.virtual && v.id === run.image && (!run.placement || v.p === run.placement),
-          );
+        const im = model.images.get(run.image);
+        const bucket = im ? virtualById.get(run.image) : undefined;
+        const p = bucket
+          ? run.placement
+            ? bucket.find((v) => v.p === run.placement)
+            : bucket[0]
+          : undefined;
         if (!p || !im) continue;
         g.fillStyle = paletteColor(
           run.background,

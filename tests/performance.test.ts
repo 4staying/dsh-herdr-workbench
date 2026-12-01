@@ -8,6 +8,9 @@ import { WarmTabPool } from "../src/model/warm-pool.ts";
 import { HiddenWriteCoalescer } from "../src/surface/coalescer.ts";
 import { act, type Controls } from "../src/model/actions.ts";
 import { newTab, terminalPane } from "../src/layout/document.ts";
+import { listBinaries } from "../src/host/discovery.ts";
+import { externalUrl, terminalLinks } from "../src/surface/terminal-tools.ts";
+import { fixture, chunk } from "./host-fixture.ts";
 
 test("KittyFramer keeps ordinary ANSI bursts as a single zero-split frame", () => {
   const f = new KittyFramer();
@@ -238,4 +241,202 @@ test("HiddenWriteCoalescer batches hidden bursts, preserves FIFO order, flushes 
   assert.equal(delivered.at(-1), "first-second");
 
   coalescer.dispose();
+});
+
+test("HiddenWriteCoalescer recovers from a delivery error without poisoning subsequent writes", async () => {
+  const delivered: string[] = [];
+  let failOnce = true;
+  const coalescer = new HiddenWriteCoalescer(
+    async (bytes) => {
+      const text = Buffer.from(bytes).toString();
+      if (failOnce && text === "boom") {
+        failOnce = false;
+        throw new Error("transient failure");
+      }
+      delivered.push(text);
+    },
+    { delayMs: 20 },
+  );
+
+  await assert.rejects(coalescer.push(Buffer.from("boom"), false), /transient failure/);
+  // Chain must remain healthy after an error.
+  await coalescer.push(Buffer.from("after-1"), false);
+  await coalescer.push(Buffer.from("after-2"), true);
+  assert.equal(coalescer.isBusy, true);
+  await coalescer.flush();
+  assert.equal(coalescer.isBusy, false);
+  assert.deepEqual(delivered, ["after-1", "after-2"]);
+  coalescer.dispose();
+});
+
+test("Wire Inbox coalesces queued burst frames while preserving order, credits, and close boundary", async (t) => {
+  const { host, peers } = fixture((r, p) => {
+    if (r.method === "terminal.attach") p.reply(r.id, { channel: 7, terminal: { address: "t1" } });
+  });
+  t.after(() => host.dispose());
+  const link = await host.attach(
+    { terminal: "t1", cols: 80, rows: 24 },
+    new AbortController().signal,
+  );
+  const p = peers[0]!;
+  // Push 40 small frames + close synchronously before reading from the iterator.
+  const packets: Buffer[] = [];
+  for (let i = 0; i < 40; i++) packets.push(chunk(7, 0, `line-${i}\n`));
+  packets.push(chunk(7, 2, JSON.stringify({ reason: "exited", exit_code: 0 })));
+  p.stdout.write(Buffer.concat(packets));
+
+  const received: Array<{ kind: string; text?: string; reason?: any }> = [];
+  for await (const item of link.output) {
+    if (item.kind === "data")
+      received.push({ kind: "data", text: Buffer.from(item.bytes).toString() });
+    else received.push({ kind: item.kind, reason: item.kind === "closed" ? item.reason : null });
+  }
+  const dataFrames = received.filter((r) => r.kind === "data");
+  assert.equal(dataFrames.length, 1);
+  assert.equal(dataFrames[0]!.text, Array.from({ length: 40 }, (_, i) => `line-${i}\n`).join(""));
+  assert.equal(received.at(-1)?.kind, "closed");
+  assert.deepEqual(received.at(-1)?.reason, { reason: "exited", exit_code: 0 });
+  // Coalescing must collapse 40 tiny data frames into at most 1 credit frame.
+  const creditFrames = p.frames.filter((f) => f.id === 7 && f.k === 1);
+  assert.ok(creditFrames.length <= 1);
+});
+
+test("EventState skips duplicate status and label updates while applying real changes", () => {
+  const s = new EventState({
+    seq: 1,
+    terminals: [
+      {
+        address: "t1",
+        state: "live",
+        status: { state: "working", app: "claude" },
+        labels: { "herdr.pinned": "1" },
+        agent_since: 5000,
+      },
+    ],
+  });
+  const send = (seq: number, type: string, data: Record<string, unknown>) =>
+    s.push(
+      Buffer.from(
+        JSON.stringify({ method: "event", params: { seq, type, terminal: "t1", data } }) + "\n",
+      ),
+    );
+  assert.equal(
+    send(2, "status", { status: { state: "working", app: "claude" }, status_ms: 5000 }).changed,
+    false,
+  );
+  assert.equal(send(3, "labels", { labels: { "herdr.pinned": "1" } }).changed, false);
+  assert.equal(
+    send(4, "status", { status: { state: "blocked", app: "claude" }, status_ms: 6000 }).changed,
+    true,
+  );
+  assert.equal(send(5, "labels", { labels: { "herdr.pinned": "" } }).changed, true);
+  const snap = s.snapshot(false);
+  assert.equal(snap.terminals[0].status.state, "blocked");
+  assert.equal(snap.terminals[0].labels["herdr.pinned"], "");
+});
+
+test("KittyFramer decodes large ASCII APC payloads accurately and drops oversized payloads safely", () => {
+  const f = new KittyFramer();
+  const payload = "A".repeat(40_000);
+  const out = f.feed(Buffer.from(`pre\x1b_Ga=t,f=100;${payload}\x1b\\post`));
+  assert.equal(out.length, 3);
+  assert.equal(Buffer.from(out[0] as Uint8Array).toString(), "pre");
+  assert.deepEqual(out[1], { graphics: `a=t,f=100;${payload}` });
+  assert.equal(Buffer.from(out[2] as Uint8Array).toString(), "post");
+
+  const huge = "B".repeat(70_000);
+  const dropped = new KittyFramer().feed(Buffer.from(`ok1\x1b_G${huge}\x1b\\ok2`));
+  assert.equal(
+    Buffer.concat(dropped.filter((x): x is Uint8Array => x instanceof Uint8Array)).toString(),
+    "ok1ok2",
+  );
+  assert.equal(dropped.filter((x) => !(x instanceof Uint8Array)).length, 0);
+});
+
+test("listBinaries parallel discovery preserves deterministic priority order and symlink deduplication", async () => {
+  const probed: string[] = [];
+  const res = await listBinaries({
+    home: "/h",
+    path: "/first:/second",
+    platform: "darwin",
+    async realpath(p) {
+      // Delay earlier path longer than later path to prove order stays deterministic.
+      await new Promise((r) => setTimeout(r, p.startsWith("/first") ? 20 : 2));
+      if (p === "/second/hc") return "/first/herdr-core";
+      return p;
+    },
+    async version(p) {
+      probed.push(p);
+      await new Promise((r) => setTimeout(r, p.startsWith("/first") ? 15 : 2));
+      if (p === "/first/herdr-core") return "hc 0.1.22";
+      if (p === "/second/herdr-core") return "hc 0.1.21";
+      return null;
+    },
+    async loginPath() {
+      return null;
+    },
+  });
+  assert.deepEqual(
+    res.candidates.map((c) => [c.path, c.version, c.aliases]),
+    [
+      ["/first/herdr-core", "0.1.22", ["/second/hc"]],
+      ["/second/herdr-core", "0.1.21", []],
+    ],
+  );
+  assert.equal(probed.includes("/second/hc"), false);
+});
+
+test("Workspace layoutRevision and ownerByAddress remain stable across non-layout terminal updates", () => {
+  const api = new Api(() => ({}));
+  const w = new Workspace(api);
+  w.accept("", {
+    spaces: [
+      { id: "s1", name: "", folder: "/work", tabs: [newTab("t1", terminalPane("p1", "a1"))] },
+    ],
+  });
+  w.raw = [{ address: "a1", state: "live", title: "v1", foreground: { cwd: "/work/repo" } }];
+  w.derive();
+  const rev0 = w.layoutRevision;
+  const owners0 = w.ownerByAddress;
+
+  // Title/status updates without CWD or doc changes must not bump layoutRevision or rebuild owners.
+  w.raw = [
+    {
+      address: "a1",
+      state: "live",
+      title: "v2",
+      status: { state: "working" },
+      foreground: { cwd: "/work/repo" },
+    },
+  ];
+  w.derive();
+  assert.equal(w.layoutRevision, rev0);
+  assert.equal(w.ownerByAddress, owners0);
+  assert.equal(w.terms[0]!.spaceName, "repo");
+
+  // Changing CWD refreshes spaceName in ownerByAddress.
+  w.raw = [{ address: "a1", state: "live", title: "v2", foreground: { cwd: "/work/other" } }];
+  w.derive();
+  assert.notEqual(w.ownerByAddress, owners0);
+  assert.equal(w.terms[0]!.spaceName, "other");
+});
+
+test("externalUrl and terminalLinks fast-path handle plain words, URLs, and balanced brackets", () => {
+  assert.equal(externalUrl("plainword"), undefined);
+  assert.equal(externalUrl("javascript:alert(1)"), undefined);
+  assert.equal(externalUrl("https://example.com/a(b)"), "https://example.com/a(b)");
+  const links = terminalLinks(
+    "see (https://example.com/x(1)) and a1 in /tmp/file.txt",
+    "a1",
+    new Set(["a1"]),
+    true,
+  );
+  assert.deepEqual(
+    links.map((l) => [l.kind, l.value]),
+    [
+      ["url", "https://example.com/x(1)"],
+      ["address", "a1"],
+      ["path", "/tmp/file.txt"],
+    ],
+  );
 });

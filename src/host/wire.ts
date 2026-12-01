@@ -165,23 +165,41 @@ export function frame(channel: number, kind: number, bytes: Uint8Array): Buffer 
 export class Framer {
   private header = Buffer.alloc(9);
   private h = 0;
+  private channel = 0;
+  private kind = 0;
   private body?: Buffer;
   private b = 0;
   feed(bytes: Buffer, receive: (channel: number, kind: number, bytes: Buffer) => void) {
     let i = 0;
-    while (i < bytes.length) {
+    const len = bytes.length;
+    while (i < len) {
       if (!this.body) {
-        const n = Math.min(9 - this.h, bytes.length - i);
-        bytes.copy(this.header, this.h, i, i + n);
-        i += n;
-        this.h += n;
-        if (this.h < 9) return;
-        const size = this.header.readUInt32LE(5);
+        let size: number;
+        if (this.h === 0 && len - i >= 9) {
+          this.channel = bytes.readUInt32LE(i);
+          this.kind = bytes[i + 4]!;
+          size = bytes.readUInt32LE(i + 5);
+          i += 9;
+        } else {
+          const n = Math.min(9 - this.h, len - i);
+          bytes.copy(this.header, this.h, i, i + n);
+          i += n;
+          this.h += n;
+          if (this.h < 9) return;
+          this.channel = this.header.readUInt32LE(0);
+          this.kind = this.header[4]!;
+          size = this.header.readUInt32LE(5);
+        }
         if (size > MAX_FRAME) throw new Error("Oversized hc frame");
+        if (size === 0) {
+          this.h = 0;
+          receive(this.channel, this.kind, Buffer.alloc(0));
+          continue;
+        }
         this.body = Buffer.allocUnsafe(size);
         this.b = 0;
       }
-      const n = Math.min(this.body.length - this.b, bytes.length - i);
+      const n = Math.min(this.body.length - this.b, len - i);
       bytes.copy(this.body, this.b, i, i + n);
       i += n;
       this.b += n;
@@ -189,7 +207,7 @@ export class Framer {
         const payload = this.body;
         this.body = undefined;
         this.h = 0;
-        receive(this.header.readUInt32LE(0), this.header[4]!, payload);
+        receive(this.channel, this.kind, payload);
       }
     }
   }
@@ -239,6 +257,7 @@ export async function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Prom
     signal.removeEventListener("abort", abort);
   }
 }
+const MAX_COALESCE_BYTES = 65536;
 class Inbox {
   items: StreamItem[] = [];
   private head = 0;
@@ -272,19 +291,52 @@ class Inbox {
       w();
     }
   }
+  private compact() {
+    if (this.head === this.items.length) {
+      this.items.length = 0;
+      this.head = 0;
+    } else if (this.head >= 128 && this.head * 2 >= this.items.length) {
+      this.items = this.items.slice(this.head);
+      this.head = 0;
+    }
+  }
   async *read(): AsyncGenerator<StreamItem> {
     while (true) {
       if (this.head < this.items.length) {
-        const item = this.items[this.head++]!;
-        if (this.head === this.items.length) {
-          this.items.length = 0;
-          this.head = 0;
-        } else if (this.head >= 128 && this.head * 2 >= this.items.length) {
-          this.items = this.items.slice(this.head);
-          this.head = 0;
+        const first = this.items[this.head++]!;
+        if (first.kind !== "data") {
+          this.compact();
+          yield first;
+          continue;
         }
-        if (item.kind === "data") this.bytes -= item.bytes.length;
-        yield item;
+        // Coalesce consecutive queued data chunks (up to 64 KiB) to amortize
+        // credit frames, base64 encoding, IPC messages, and xterm writes under bursts.
+        let end = this.head;
+        let total = first.bytes.length;
+        while (end < this.items.length) {
+          const next = this.items[end]!;
+          if (next.kind !== "data" || total + next.bytes.length > MAX_COALESCE_BYTES) break;
+          total += next.bytes.length;
+          end++;
+        }
+        if (end === this.head) {
+          this.bytes -= first.bytes.length;
+          this.compact();
+          yield first;
+        } else {
+          const merged = Buffer.allocUnsafe(total);
+          merged.set(first.bytes, 0);
+          let offset = first.bytes.length;
+          for (let j = this.head; j < end; j++) {
+            const chunk = (this.items[j] as { kind: "data"; bytes: Uint8Array }).bytes;
+            merged.set(chunk, offset);
+            offset += chunk.length;
+          }
+          this.head = end;
+          this.bytes -= total;
+          this.compact();
+          yield { kind: "data", bytes: merged };
+        }
       } else if (this.ended) return;
       else
         await new Promise<void>((ok) => {
@@ -541,15 +593,21 @@ export class Wire {
         },
       };
       this.channels.set(id, ch);
-      for (const item of this.early.get(id) ?? []) {
-        box.push(item);
-        if (item.kind === "closed") {
-          this.channels.delete(id);
-          ch.live = false;
-          ch.end();
+      const earlyItems = this.early.get(id);
+      if (earlyItems) {
+        this.early.delete(id);
+        this.earlyCount = Math.max(0, this.earlyCount - earlyItems.length);
+        for (const item of earlyItems) {
+          if (item.kind === "data")
+            this.earlyBytes = Math.max(0, this.earlyBytes - item.bytes.length);
+          box.push(item);
+          if (item.kind === "closed") {
+            this.channels.delete(id);
+            ch.live = false;
+            ch.end();
+          }
         }
       }
-      this.early.delete(id);
       if (signal.aborted) {
         ch.detach();
         throw signal.reason;

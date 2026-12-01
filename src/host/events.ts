@@ -9,6 +9,24 @@ export type Snapshot = {
   launchErrors?: { terminal: string; message: string }[];
 };
 const statusWord = (s: unknown) => (object(s) ? s.state : s);
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ka = Object.keys(a as Fields);
+  const kb = Object.keys(b as Fields);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i]!;
+    if (!Object.hasOwn(b, k) || !sameValue((a as Fields)[k], (b as Fields)[k])) return false;
+  }
+  return true;
+}
 export class EventState {
   seq = 0;
   private records = new Map<string, Fields>();
@@ -169,6 +187,7 @@ export class EventState {
         const since = prev.agent_since ?? prev.status_ms;
         if (numeric(since, 1)) t.agent_since = since;
       }
+      if (typ === "labels" && prev && sameValue(prev, t)) return false;
       this.records.set(addr, t);
       return true;
     }
@@ -189,11 +208,28 @@ export class EventState {
         if (typ === "lost") t.pid = null;
         delete t.foreground;
         break;
-      case "status":
-        if (numeric(d.status_ms, 1)) t.agent_since = d.status_ms;
-        else if (statusWord(prev.status) !== statusWord(d.status)) t.agent_since = Date.now();
-        copy("status", "records", "reported");
+      case "status": {
+        const nextStatus = d.status ?? null;
+        const nextRecords = d.records ?? null;
+        const nextReported = d.reported ?? null;
+        const nextSince = numeric(d.status_ms, 1)
+          ? d.status_ms
+          : statusWord(prev.status) !== statusWord(d.status)
+            ? Date.now()
+            : prev.agent_since;
+        if (
+          prev.agent_since === nextSince &&
+          sameValue(prev.status ?? null, nextStatus) &&
+          sameValue(prev.records ?? null, nextRecords) &&
+          sameValue(prev.reported ?? null, nextReported)
+        )
+          return false;
+        if (nextSince !== undefined) t.agent_since = nextSince;
+        t.status = nextStatus;
+        t.records = nextRecords;
+        t.reported = nextReported;
         break;
+      }
       case "turn":
       case "title":
       case "keep": {
@@ -202,9 +238,12 @@ export class EventState {
         t[typ] = nextVal;
         break;
       }
-      case "labels":
-        copy(typ);
+      case "labels": {
+        const nextLabels = d.labels ?? null;
+        if (sameValue(prev.labels ?? null, nextLabels)) return false;
+        t.labels = nextLabels;
         break;
+      }
       case "size": {
         const cols = d.cols ?? null,
           rows = d.rows ?? null;

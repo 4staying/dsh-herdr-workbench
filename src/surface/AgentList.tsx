@@ -87,7 +87,7 @@ export function useAgentActivity({
     prior = React.useRef(tracked);
   React.useEffect(() => {
     if (disabled) {
-      prior.current = new Map();
+      if (prior.current.size > 0) prior.current = new Map();
       return;
     }
     const { next, writes, notices } = advanceAgents(

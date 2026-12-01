@@ -94,6 +94,10 @@ export class Workspace {
   screens = new Map<string, ScreenState>();
   live?: AbortController;
   revision = 0;
+  /** Incremented only when layout documents, screen state, active machine, or phase change. */
+  layoutRevision = 0;
+  private docsVersion = 0;
+  private ownersDocsVersion = -1;
   listeners = new Set<() => void>();
   busy = new Set<string>();
   private batchDepth = 0;
@@ -157,11 +161,13 @@ export class Workspace {
   }
   setScreen(m: string, s: ScreenState) {
     this.screens.set(m, s);
+    this.layoutRevision++;
     save("screen." + m, s);
   }
   select(m: string) {
     if (this.machine === m) return;
     this.machine = m;
+    this.layoutRevision++;
     save("machine", m);
     this.changed();
   }
@@ -195,6 +201,7 @@ export class Workspace {
   accept(m: string, d: LayoutDocument, notify = true) {
     const before = this.docs.get(m);
     this.docs.set(m, d);
+    this.docsVersion++;
     this.failures.delete(m);
     this.setScreen(
       m,
@@ -266,29 +273,39 @@ export class Workspace {
       const c = r?.foreground?.cwd || r?.reported?.cwd || r?.cwd;
       if (typeof c === "string" && c) cwds.set(r.address, c);
     }
+    let cwdsChanged = cwds.size !== this.cwdByAddress.size;
+    if (!cwdsChanged) {
+      for (const [k, v] of cwds) {
+        if (this.cwdByAddress.get(k) !== v) {
+          cwdsChanged = true;
+          break;
+        }
+      }
+    }
     this.cwdByAddress = cwds;
     this.rawByAddress = rawMap;
-    const owners = new Map<
-      string,
-      { pane: string; space: string; tab: string; spaceName: string }
-    >();
-    const spaceNames = new Map<string, string>();
-    for (const [m, doc] of this.docs)
-      for (const s of doc.spaces) {
-        const displayName = this.computeSpaceDisplayName(s, m);
-        spaceNames.set(`${m}\0${s.id}`, displayName);
-        for (const t of s.tabs)
-          for (const p of panes(t.root))
-            if (p.content?.terminal)
-              owners.set(qualify(p.content.terminal, m), {
-                pane: p.id,
-                space: qualify(s.id, m),
-                tab: qualify(t.id, m),
-                spaceName: displayName,
-              });
-      }
-    this.ownerByAddress = owners;
-    this.spaceNames = spaceNames;
+    let owners = this.ownerByAddress;
+    if (this.ownersDocsVersion !== this.docsVersion || cwdsChanged) {
+      owners = new Map<string, { pane: string; space: string; tab: string; spaceName: string }>();
+      const spaceNames = new Map<string, string>();
+      for (const [m, doc] of this.docs)
+        for (const s of doc.spaces) {
+          const displayName = this.computeSpaceDisplayName(s, m);
+          spaceNames.set(`${m}\0${s.id}`, displayName);
+          for (const t of s.tabs)
+            for (const p of panes(t.root))
+              if (p.content?.terminal)
+                owners.set(qualify(p.content.terminal, m), {
+                  pane: p.id,
+                  space: qualify(s.id, m),
+                  tab: qualify(t.id, m),
+                  spaceName: displayName,
+                });
+        }
+      this.ownerByAddress = owners;
+      this.spaceNames = spaceNames;
+      this.ownersDocsVersion = this.docsVersion;
+    }
     this.terms = this.raw.map((r) => ({
       ...r,
       status: typeof r.status === "string" ? r.status : r.status?.state,
@@ -321,6 +338,7 @@ export class Workspace {
     this.live = undefined;
     this.phase = "off";
     this.watching = false;
+    this.layoutRevision++;
     this.changed();
   }
   private onlineMachines() {
@@ -333,7 +351,13 @@ export class Workspace {
    * machine CLI list; `hc machine ls` is spawned only when that list can move. */
   async refreshDocs(signal = this.live?.signal, notify = true, skipLocal = false) {
     const online = this.onlineMachines();
-    for (const m of this.docs.keys()) if (!online.includes(m)) this.docs.delete(m);
+    for (const m of this.docs.keys()) {
+      if (!online.includes(m)) {
+        this.docs.delete(m);
+        this.docsVersion++;
+        this.layoutRevision++;
+      }
+    }
     const targets = skipLocal ? online.filter((m) => m !== "") : online;
     await Promise.all(
       targets.map(async (m) => {
@@ -744,7 +768,7 @@ export class Workspace {
         s = d.spaces[0];
         t = s?.tabs.find((t) => t.id === this.screen(m).spaces[s!.id]);
         p = t && panes(t.root).find((p) => p.id === this.screen(m).tabs[t!.id]?.focused);
-        let parent = this.raw.find((r) => r.address === address)?.parent;
+        let parent = this.rawByAddress.get(address)?.parent;
         const seen = new Set<string>();
         while (parent && !seen.has(parent)) {
           seen.add(parent);
@@ -756,7 +780,7 @@ export class Workspace {
             p = node;
             break;
           }
-          parent = this.raw.find((r) => r.address === parent)?.parent;
+          parent = this.rawByAddress.get(parent)?.parent;
         }
       }
       const screen = s
