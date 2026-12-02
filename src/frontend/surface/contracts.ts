@@ -1,4 +1,21 @@
-// Browser-only surface. No process, socket or DSH service is touched here.
+// Browser-only surface. No process, socket or host service is touched here.
+import type {
+  SurfaceAttach,
+  SurfacePaste,
+  TerminalAttachOptions,
+  TerminalChannel,
+  TerminalDisplay,
+  TerminalEnd,
+} from "../../protocol/index.ts";
+
+export type {
+  SurfaceAttach,
+  SurfacePaste,
+  TerminalAttachOptions,
+  TerminalChannel,
+  TerminalDisplay as SurfaceDisplay,
+  TerminalEnd,
+};
 export interface SurfaceTerminal {
   /** Address as exposed by the client: t7 or machine/t7; not a display name. */
   address: string;
@@ -33,39 +50,6 @@ export interface LaunchRequest {
   folder?: string;
   task?: string;
 }
-export type TerminalEnd = { kind: "lost" | "exited"; message?: string; code?: number };
-export interface SurfaceDisplay {
-  fg: string;
-  bg: string;
-  cursor: string;
-  cell: [number, number];
-}
-export interface TerminalAttachOptions {
-  cols: number;
-  rows: number;
-  display?: SurfaceDisplay;
-  signal: AbortSignal;
-  /** Deliver bytes unchanged (including split UTF-8 and VT sequences). */
-  onData(bytes: Uint8Array): void | Promise<void>;
-  onEnd(event: TerminalEnd): void;
-}
-export interface TerminalChannel {
-  input(bytes: Uint8Array, automatic?: boolean): void;
-  resize(cols: number, rows: number): void;
-  focus?(active: boolean): void;
-  facts?(display: SurfaceDisplay): void;
-  /** This viewer only. Never park, close a pane or kill a process. */
-  detach(): void;
-}
-export type SurfaceAttach = (
-  address: string,
-  options: TerminalAttachOptions,
-) => Promise<TerminalChannel>;
-export type SurfacePaste = (
-  address: string,
-  files: readonly File[],
-  signal: AbortSignal,
-) => Promise<readonly string[]>;
 export type TerminalDispatch = {
   (command: string, args?: Record<string, unknown>): boolean;
   /** Commands from scripts and the palette can await actual clipboard/transfer

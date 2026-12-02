@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { paletteEntries, paletteGroup, paletteTitle } from "../src/model/palette.ts";
+import { paletteEntries, paletteGroup, paletteTitle } from "../src/frontend/model/palette.ts";
 
 const flat = (r: ReturnType<typeof paletteEntries>) =>
   [...r.recent, ...r.groups.flatMap((g) => g.entries)].map((e) => e.command);

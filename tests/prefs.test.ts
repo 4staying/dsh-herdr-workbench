@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrefs, defaults } from "../src/model/prefs.ts";
+import { cleanPrefs, defaults } from "../src/frontend/model/prefs.ts";
 
 test("untrusted stored preferences keep defaults for wrong types and out-of-range values", () => {
   const base = defaults();

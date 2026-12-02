@@ -8,19 +8,19 @@ import {
   expandBinding,
   checkArgs,
   type Keymap,
-} from "../src/model/keymap.ts";
+} from "../src/frontend/model/keymap.ts";
 import {
   scriptCommands,
   scriptWorld,
   scriptStatus,
   folderDisplay,
-} from "../src/model/script-view.ts";
+} from "../src/frontend/model/script-view.ts";
 import {
   createScreen,
   decodeDocument,
   reconcileScreen,
   updateScreen,
-} from "../src/layout/index.ts";
+} from "../src/frontend/layout/index.ts";
 const ref = (name: string) =>
   readFileSync(new URL("../src/assets/herdr/" + name, import.meta.url), "utf8");
 // Parse the vendored upstream command manual independently, not the generated command descriptor.

@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { resolveLocalLink } from "../src/host/local-link.ts";
+import { resolveLocalLink } from "../src/backend/local-link.ts";
 
 test("local links resolve only against this computer and this terminal’s working directory", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-links-"));

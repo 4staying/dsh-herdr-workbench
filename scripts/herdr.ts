@@ -2,7 +2,7 @@
 // One authenticated DSH Peer per invocation. No profiles, browser storage, keychains, or hc subprocesses.
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { expandBinding } from "../src/model/keymap.ts";
+import { expandBinding } from "../src/frontend/model/keymap.ts";
 
 const usage = `DSH Herdr workbench CLI (Node 24+)
   herdr [--url URL] [--token-stdin] screens

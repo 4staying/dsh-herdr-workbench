@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ViewerCounter } from "../src/model/viewer.ts";
+import { ViewerCounter } from "../src/frontend/model/viewer.ts";
 
 test("viewer reference counts keep an address viewed until its last viewer leaves", () => {
   const viewers = new ViewerCounter();

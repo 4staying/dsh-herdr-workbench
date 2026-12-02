@@ -14,9 +14,9 @@ import {
   externalUrl,
   hexOf,
   selectionPoints,
-} from "../src/surface/terminal-tools.ts";
-import { oscClipboard, terminalClipboard } from "../src/surface/clipboard.ts";
-import { sendKey, terminalShortcut } from "../src/surface/keys.ts";
+} from "../src/frontend/surface/terminal-tools.ts";
+import { oscClipboard, terminalClipboard } from "../src/frontend/surface/clipboard.ts";
+import { sendKey, terminalShortcut } from "../src/frontend/surface/keys.ts";
 const write = (t: Terminal, b: string | Uint8Array) => new Promise<void>((r) => t.write(b, r));
 
 test("real xterm restores split UTF8, grid, cursor, alternate TUI and distinguishes engine replies from typing", async () => {

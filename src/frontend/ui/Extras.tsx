@@ -1,10 +1,9 @@
 import * as React from "react";
-import bundleMeta from "../../bundle/package.json" with { type: "json" };
+import { useHostEnv } from "../host-env.ts";
 import { useT } from "../i18n.ts";
 import { helpRows } from "../model/help.ts";
 import type { Keymap } from "../model/keymap.ts";
 import { commandLabel, sectionLabel } from "../model/labels.ts";
-import { DSH_RESERVED_STROKES } from "../model/palette.ts";
 import { IconSearch, IconCopy } from "./Icons.tsx";
 
 export type PickItem = {
@@ -99,6 +98,7 @@ export function Feedback({
   core?: string;
 }) {
   const t = useT();
+  const host = useHostEnv();
   const [body, B] = React.useState(message || ""),
     [email, E] = React.useState(""),
     [err, F] = React.useState(""),
@@ -133,7 +133,7 @@ export function Feedback({
     from: from === "agent" ? "agent" : "person",
     message: body.trim(),
     email: email.trim() || null,
-    app: { name: "DSH Herdr workbench", version: bundleMeta.version, channel: "source" },
+    app: { name: host.appName, version: host.version, channel: host.channel ?? "source" },
     core: { version: core ?? null },
     layout: ["main", "terminals", "win98"].includes(layout) ? layout : "other",
     images: images.length,
@@ -296,6 +296,7 @@ const HELP_HIDDEN_COMMANDS = new Set([
 
 export function KeyHelp({ keys }: { keys: Keymap }) {
   const t = useT();
+  const host = useHostEnv();
   const [q, Q] = React.useState("");
   const sections = React.useMemo(
     () =>
@@ -306,11 +307,11 @@ export function KeyHelp({ keys }: { keys: Keymap }) {
             (row) =>
               !HELP_HIDDEN_COMMANDS.has(row.command) &&
               !(row.command === "mod.open" && row.payload !== "picker") &&
-              !DSH_RESERVED_STROKES.has(row.stroke.toLowerCase()),
+              !host.reservedStrokes.has(row.stroke.toLowerCase()),
           ),
         }))
         .filter((section) => section.rows.length > 0),
-    [keys, q],
+    [keys, q, host.reservedStrokes],
   );
   return (
     <div className="hd-stack">

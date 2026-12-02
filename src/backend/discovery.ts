@@ -2,30 +2,13 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { glob, readFile, realpath, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { versionCompare } from "../model/version.ts";
+import { versionCompare } from "../protocol/version.ts";
 export { versionCompare };
 import { promisify } from "node:util";
+import type { CoreCandidate, CoreCandidateOrigin, CoreCandidateSource } from "../protocol/types.ts";
+export type { CoreCandidate, CoreCandidateOrigin, CoreCandidateSource };
 const exec = promisify(execFile);
 const HC_VERSION_RE = /^hc (\d+\.\d+\.\d+(?:[-+].*)?)$/;
-export type CoreCandidateSource = "configured" | "path" | "usual" | "login";
-export type CoreCandidateOrigin =
-  | "configured"
-  | "homebrew"
-  | "app-bundle"
-  | "local-bin"
-  | "cargo"
-  | "mise"
-  | "nix"
-  | "system"
-  | "custom";
-export interface CoreCandidate {
-  path: string;
-  resolvedPath: string;
-  version: string;
-  source: CoreCandidateSource;
-  origin: CoreCandidateOrigin;
-  aliases: string[];
-}
 export interface CandidateDiscoveryResult {
   candidates: CoreCandidate[];
   configuredError: string | null;

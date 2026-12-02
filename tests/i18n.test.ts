@@ -9,8 +9,8 @@ import {
   statusLabel,
   zh,
   type MessageKey,
-} from "../src/i18n.ts";
-import { commandLabel, sectionLabel } from "../src/model/labels.ts";
+} from "../src/frontend/i18n.ts";
+import { commandLabel, sectionLabel } from "../src/frontend/model/labels.ts";
 
 function placeholders(text: string): string[] {
   return [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!))].sort();
@@ -66,7 +66,10 @@ test("createTranslator supports fallback, interpolation, and locale switching", 
 
 test("no hardcoded CJK strings exist outside i18n dictionaries", () => {
   const root = path.resolve(import.meta.dirname, "..");
-  const allowed = new Set([path.join(root, "src/i18n.ts"), path.join(root, "src/model/labels.ts")]);
+  const allowed = new Set([
+    path.join(root, "src/frontend/i18n.ts"),
+    path.join(root, "src/frontend/model/labels.ts"),
+  ]);
   const offenders: string[] = [];
   for (const dir of ["src", "scripts"]) {
     for (const file of walkSource(path.join(root, dir))) {

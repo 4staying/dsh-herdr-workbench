@@ -1,7 +1,7 @@
 import * as React from "react";
-import bundleMeta from "../../bundle/package.json" with { type: "json" };
-import programs from "../assets/herdr/programs.json" with { type: "json" };
-import type { CoreCandidatesPayload } from "../host/index.ts";
+import programs from "../../assets/herdr/programs.json" with { type: "json" };
+import type { CoreCandidatesPayload } from "../../protocol/index.ts";
+import { useHostEnv } from "../host-env.ts";
 import { machineStateLabel, useT, type MessageKey } from "../i18n.ts";
 import { parseKeys, type Keymap } from "../model/keymap.ts";
 import { commandLabel } from "../model/labels.ts";
@@ -144,6 +144,7 @@ export function Palette({
   keys: Keymap;
 }) {
   const t = useT();
+  const host = useHostEnv();
   const [q, setQ] = React.useState(""),
     [selected, S] = React.useState(""),
     [form, F] = React.useState<string | null>(null),
@@ -158,7 +159,10 @@ export function Palette({
         return [];
       }
     });
-  const results = React.useMemo(() => paletteEntries(recent, q, keys), [recent, q, keys]);
+  const results = React.useMemo(
+    () => paletteEntries(recent, q, keys, host.reservedStrokes),
+    [recent, q, keys, host.reservedStrokes],
+  );
   const rows = React.useMemo(
     () => [...results.recent, ...results.groups.flatMap((g) => g.entries)],
     [results],
@@ -643,6 +647,7 @@ export function Settings({
   onRefreshCore?: () => void;
 }) {
   const t = useT();
+  const host = useHostEnv();
   const initial =
     section === "alerts" || section === "keyboard" || section === "privacy" || section === "about"
       ? section
@@ -859,7 +864,7 @@ export function Settings({
 
   const selectedCore =
     coreInfo?.candidates.find((c) => c.selected) ?? coreInfo?.candidates[0] ?? null;
-  const repoUrl = typeof bundleMeta.repository === "string" ? bundleMeta.repository : "";
+  const repoUrl = host.repositoryUrl ?? "";
   const about = (
     <div className="hd-settings-pane">
       <div className="hd-info-card">
@@ -868,20 +873,20 @@ export function Settings({
           <div className="hd-kv-row">
             <dt>{t("aboutPackage")}</dt>
             <dd>
-              <code>{bundleMeta.name}</code>
+              <code>{host.packageName ?? host.appName}</code>
             </dd>
           </div>
           <div className="hd-kv-row">
             <dt>{t("aboutVersion")}</dt>
             <dd>
-              <code>{bundleMeta.version}</code>
+              <code>{host.version}</code>
             </dd>
           </div>
-          {bundleMeta.engines?.dsh && (
+          {host.hostLabel && (
             <div className="hd-kv-row">
               <dt>{t("aboutTargetDsh")}</dt>
               <dd>
-                <code>{bundleMeta.engines.dsh}</code>
+                <code>{host.hostLabel}</code>
               </dd>
             </div>
           )}

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HerdrHost } from "../src/host/index.ts";
-import { Wire, checkHello, frame, Framer } from "../src/host/wire.ts";
-import { EventState } from "../src/host/events.ts";
+import { HerdrHost } from "../src/backend/index.ts";
+import { Wire, checkHello, frame, Framer } from "../src/backend/wire.ts";
+import { EventState } from "../src/backend/events.ts";
 import { Peer, hello, fixture, tick, chunk, response } from "./host-fixture.ts";
 
 const addr = "fixture/t7",

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { helpRows } from "../src/model/help.ts";
+import { helpRows } from "../src/frontend/model/help.ts";
 
 const keys = {
   global: {

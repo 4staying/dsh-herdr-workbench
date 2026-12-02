@@ -4,8 +4,8 @@ import type {
   TerminalAttachOptions,
   TerminalChannel,
   TerminalEnd,
-} from "../src/surface/contracts.ts";
-import { Attachment } from "../src/surface/attachment.ts";
+} from "../src/frontend/surface/contracts.ts";
+import { Attachment } from "../src/frontend/surface/attachment.ts";
 function fixture() {
   let resolve!: (ch: TerminalChannel) => void, options!: TerminalAttachOptions;
   const sent: number[][] = [],

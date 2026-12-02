@@ -9,8 +9,8 @@ import {
   makeLaunch,
   statusOf,
   type Tracked,
-} from "../src/surface/agents.ts";
-import type { SurfaceTerminal } from "../src/surface/contracts.ts";
+} from "../src/frontend/surface/agents.ts";
+import type { SurfaceTerminal } from "../src/frontend/surface/contracts.ts";
 const agent = (address: string, fields: Partial<SurfaceTerminal> = {}): SurfaceTerminal => ({
   address,
   pane: `p:${address}`,

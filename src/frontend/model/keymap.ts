@@ -1,6 +1,6 @@
-import mac from "../assets/herdr/keys.macos.json" with { type: "json" };
-import pc from "../assets/herdr/keys.json" with { type: "json" };
-import commands from "../generated/commands.json" with { type: "json" };
+import mac from "../../assets/herdr/keys.macos.json" with { type: "json" };
+import pc from "../../assets/herdr/keys.json" with { type: "json" };
+import commands from "../../generated/commands.json" with { type: "json" };
 
 export type Binding = string | { command: string; args?: Record<string, unknown> };
 export type Keymap = Record<string, Record<string, Binding>>;

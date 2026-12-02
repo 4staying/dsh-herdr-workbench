@@ -27,7 +27,7 @@ import {
   type LayoutDocument,
   type LayoutOp,
   type TerminalPlacementIO,
-} from "../src/layout/index.ts";
+} from "../src/frontend/layout/index.ts";
 
 function initial() {
   return decodeDocument({

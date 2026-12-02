@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encode, decode, Api } from "../src/api.ts";
-import { KittyFramer } from "../src/surface/kitty-graphics.ts";
-import { EventState } from "../src/host/events.ts";
-import { Workspace } from "../src/model/workspace.ts";
-import { WarmTabPool } from "../src/model/warm-pool.ts";
-import { HiddenWriteCoalescer } from "../src/surface/coalescer.ts";
-import { act, type Controls } from "../src/model/actions.ts";
-import { newTab, terminalPane } from "../src/layout/document.ts";
-import { listBinaries } from "../src/host/discovery.ts";
-import { externalUrl, terminalLinks } from "../src/surface/terminal-tools.ts";
-import { HerdrHost } from "../src/host/index.ts";
+import { encode, decode } from "../src/adapters/codec.ts";
+import { createDshClient } from "../src/dsh/transport.ts";
+import { KittyFramer } from "../src/frontend/surface/kitty-graphics.ts";
+import { EventState } from "../src/backend/events.ts";
+import { Workspace } from "../src/frontend/model/workspace.ts";
+import { WarmTabPool } from "../src/frontend/model/warm-pool.ts";
+import { HiddenWriteCoalescer } from "../src/frontend/surface/coalescer.ts";
+import { act, type Controls } from "../src/frontend/model/actions.ts";
+import { newTab, terminalPane } from "../src/frontend/layout/document.ts";
+import { listBinaries } from "../src/backend/discovery.ts";
+import { externalUrl, terminalLinks } from "../src/frontend/surface/terminal-tools.ts";
+import { HerdrHost } from "../src/backend/host.ts";
 import { fixture, chunk, Peer } from "./host-fixture.ts";
 
 test("KittyFramer keeps ordinary ANSI bursts as a single zero-split frame", () => {
@@ -107,7 +108,7 @@ test("agent.focus and cross-machine switches batch into a single store notificat
       },
     ],
   ]);
-  const api = new Api(() => ({
+  const api = createDshClient(() => ({
     docGet: async ({ machine }: { machine: string }) => ({
       ok: true,
       value: structuredClone(db.get(machine ?? "")!),
@@ -388,7 +389,7 @@ test("listBinaries parallel discovery preserves deterministic priority order and
 });
 
 test("Workspace layoutRevision and ownerByAddress remain stable across non-layout terminal updates", () => {
-  const api = new Api(() => ({}));
+  const api = createDshClient(() => ({}));
   const w = new Workspace(api);
   w.accept("", {
     spaces: [

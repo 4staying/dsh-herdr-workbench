@@ -1,9 +1,12 @@
 import * as React from "react";
-import { Workbench } from "./ui/Workbench.tsx";
-import { Api } from "./api.ts";
-import { TYPERT_REMOTE, ns } from "./contract.ts";
-import { createTranslator, en, zh, type Translator } from "./i18n.ts";
+import { Workbench, createTranslator, en, zh, type Translator } from "../frontend/index.ts";
+import type { WorkbenchClient } from "../protocol/index.ts";
+import { DSH_HOST_ENV } from "./host-env.ts";
+import { createDshClient } from "./transport.ts";
+import { TYPERT_REMOTE, ns } from "./typert.ts";
+
 const panel = "herdr-workbench";
+
 class Boundary extends React.Component<
   { children: React.ReactNode; report: (e: unknown) => void; t: Translator },
   { error?: string }
@@ -26,7 +29,9 @@ class Boundary extends React.Component<
     );
   }
 }
+
 export const inject = ["slots", "locale", "remote"];
+
 export async function apply(ctx: any) {
   const lifetime = new AbortController();
   ctx.effect(() => () => {
@@ -71,7 +76,7 @@ export async function apply(ctx: any) {
     return;
   }
 
-  const mountUi = (scope: any, api: Api) => {
+  const mountUi = (scope: any, api: WorkbenchClient) => {
     scope.slots.inject("sidebar.panellist", () =>
       scope.slots.register(
         {
@@ -110,7 +115,7 @@ export async function apply(ctx: any) {
               } catch {}
             }}
           >
-            <Workbench api={api} t={translate} />
+            <Workbench api={api} host={DSH_HOST_ENV} t={translate} />
           </Boundary>
         );
       }),
@@ -120,7 +125,7 @@ export async function apply(ctx: any) {
   if (unmount) {
     try {
       ctx.inject(["remote." + ns], (inner: any) => {
-        const api = new Api(() => inner.remote[ns]);
+        const api = createDshClient(() => inner.remote[ns]);
         mountUi(inner, api);
       });
     } catch (e) {
@@ -136,7 +141,7 @@ export async function apply(ctx: any) {
     } catch {}
     mountUi(
       ctx,
-      new Api(() => {
+      createDshClient(() => {
         throw Error("Workbench backend remote mount failed: " + message);
       }),
     );

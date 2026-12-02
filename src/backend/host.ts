@@ -35,21 +35,8 @@ export type {
   CoreCandidateSource,
 } from "./discovery.ts";
 export { CoreError } from "./wire.ts";
-
-export interface CoreCandidatesPayload {
-  candidates: Array<
-    CoreCandidate & {
-      displayPath: string;
-      resolvedDisplayPath: string | null;
-      selected: boolean;
-    }
-  >;
-  selectedPath: string | null;
-  session: string | null;
-  configuredPath: string | null;
-  configuredError: string | null;
-  hostname: string;
-}
+export type { CoreCandidatesPayload } from "../protocol/types.ts";
+import type { CoreCandidatesPayload } from "../protocol/types.ts";
 
 export interface HostOptions {
   /** Host configuration only; never accept the program path via a browser operation. */

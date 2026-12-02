@@ -1,8 +1,14 @@
 import * as React from "react";
-import doneSound from "../assets/herdr/sounds/done.mp3";
-import requestSound from "../assets/herdr/sounds/request.mp3";
-import bundledPrograms from "../assets/herdr/programs.json" with { type: "json" };
-import { Api } from "../api.ts";
+import doneSound from "../../assets/herdr/sounds/done.mp3";
+import requestSound from "../../assets/herdr/sounds/request.mp3";
+import bundledPrograms from "../../assets/herdr/programs.json" with { type: "json" };
+import type {
+  CoreCandidateOrigin,
+  CoreCandidatesPayload,
+  HostEnvironment,
+  WorkbenchClient,
+} from "../../protocol/index.ts";
+import { HostEnvContext, resolveHostEnv } from "../host-env.ts";
 import {
   createTranslator,
   I18nContext,
@@ -137,37 +143,8 @@ function persist(k: string, v: unknown) {
 
 const txt = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type CoreOriginKey =
-  | "configured"
-  | "homebrew"
-  | "app-bundle"
-  | "local-bin"
-  | "cargo"
-  | "mise"
-  | "nix"
-  | "system"
-  | "custom";
-
-interface CoreCandidateItem {
-  path: string;
-  resolvedPath: string;
-  displayPath: string;
-  resolvedDisplayPath: string | null;
-  version: string;
-  source: "configured" | "path" | "usual" | "login";
-  origin: CoreOriginKey;
-  aliases: string[];
-  selected: boolean;
-}
-
-interface CoreCandidatesInfo {
-  candidates: CoreCandidateItem[];
-  selectedPath: string | null;
-  session: string | null;
-  configuredPath: string | null;
-  configuredError: string | null;
-  hostname: string;
-}
+type CoreOriginKey = CoreCandidateOrigin;
+type CoreCandidatesInfo = CoreCandidatesPayload;
 
 const CORE_ORIGINS = new Set<CoreOriginKey>([
   "configured",
@@ -228,7 +205,7 @@ function hasRegionKind(r: ChromeRegion | null, kind: string): boolean {
 
 const WORKBENCH_STYLE_TEXT = css + "\n" + XTERM_CSS;
 const WORKBENCH_STYLE_ID = "hd-workbench-styles";
-const warmSnapshots = new WeakMap<Api, ReturnType<Workspace["exportWarmSnapshot"]>>();
+const warmSnapshots = new WeakMap<WorkbenchClient, ReturnType<Workspace["exportWarmSnapshot"]>>();
 
 const WorkbenchStyles = React.memo(function WorkbenchStyles() {
   React.useLayoutEffect(() => {
@@ -259,7 +236,7 @@ interface BoundTerminalProps {
   live: readonly string[];
   prefs: Prefs;
   rightClick: "menu" | "program";
-  api: Api;
+  api: WorkbenchClient;
   w: Workspace;
   onViewed: (address: string, on: boolean) => void;
   onShortcut: (
@@ -395,10 +372,13 @@ const TabLayer = React.memo(
 export function Workbench({
   api,
   t: rawT,
+  host,
 }: {
-  api: Api;
+  api: WorkbenchClient;
   t?: ((s: string, params?: Record<string, unknown>) => string) | Translator;
+  host?: Partial<HostEnvironment>;
 }) {
+  const hostEnv = React.useMemo(() => resolveHostEnv(host), [host]);
   const t = React.useMemo(
     () =>
       createTranslator(
@@ -910,7 +890,7 @@ export function Workbench({
         const stream = await api.stream("screen", { id }, life.signal);
         try {
           for await (const r of stream) {
-            if (!r.ticket) continue;
+            if (!("ticket" in r)) continue;
             let ok = true,
               value: any;
             try {
@@ -2091,577 +2071,588 @@ export function Workbench({
         : "md";
 
   return (
-    <I18nContext.Provider value={t}>
-      <section
-        className="hd-work"
-        data-theme={prefs.theme}
-        data-narrow={isNarrow ? "true" : undefined}
-        data-touch-dock={touchDockVisible ? "true" : undefined}
-        ref={root}
-        aria-label={t("name")}
-        onKeyDown={(e) => {
-          if (
-            e.defaultPrevented ||
-            e.nativeEvent.isComposing ||
-            modal ||
-            question ||
-            e.target instanceof HTMLInputElement ||
-            e.target instanceof HTMLTextAreaElement ||
-            e.target instanceof HTMLSelectElement
-          )
-            return;
-          if (e.key === "Escape" && (peek || (isNarrow && sidebarMode === "open"))) {
-            e.preventDefault();
-            if (peek) dismiss();
-            else setSidebarMode("hidden");
-            return;
-          }
-          if (shortcut(e.nativeEvent) === "handled") {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }}
-      >
-        <WorkbenchStyles />
-        <header
-          className="hd-top"
-          data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
+    <HostEnvContext.Provider value={hostEnv}>
+      <I18nContext.Provider value={t}>
+        <section
+          className="hd-work"
+          data-theme={prefs.theme}
+          data-narrow={isNarrow ? "true" : undefined}
+          data-touch-dock={touchDockVisible ? "true" : undefined}
+          ref={root}
+          aria-label={t("name")}
+          onKeyDown={(e) => {
+            if (
+              e.defaultPrevented ||
+              e.nativeEvent.isComposing ||
+              modal ||
+              question ||
+              e.target instanceof HTMLInputElement ||
+              e.target instanceof HTMLTextAreaElement ||
+              e.target instanceof HTMLSelectElement
+            )
+              return;
+            if (e.key === "Escape" && (peek || (isNarrow && sidebarMode === "open"))) {
+              e.preventDefault();
+              if (peek) dismiss();
+              else setSidebarMode("hidden");
+              return;
+            }
+            if (shortcut(e.nativeEvent) === "handled") {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
         >
-          <div
-            className="hd-brand"
+          <WorkbenchStyles />
+          <header
+            className="hd-top"
             data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
           >
-            {online && (
-              <button
-                className="hd-icon-button hd-sidebar-toggle"
-                aria-label={sidebarMode === "hidden" ? t("expandSidebar") : t("hideSidebar")}
-                title={sidebarMode === "hidden" ? t("expandSidebar") : t("hideSidebarFull")}
-                aria-pressed={sidebarMode !== "hidden"}
-                onClick={toggleSidebarVisibility}
-              >
-                <IconPanelLeft size={16} />
-              </button>
-            )}
-            <strong className="hd-brand-title">{t("name")}</strong>
-            <span
-              className={"hd-state-pill hd-state-" + w.phase}
-              title={t(w.phase)}
-              aria-label={t(w.phase)}
+            <div
+              className="hd-brand"
+              data-has-space={online && sidebarMode !== "open" && !!s ? "true" : "false"}
             >
-              <span className="hd-state-label">{t(w.phase)}</span>
-            </span>
-            {online && sidebarMode !== "open" && s && (
-              <button
-                className="hd-top-space-pill"
-                title={t("switchSpaceOrTab")}
-                onClick={() => popup("picker")}
-              >
-                <IconFolder size={14} className="hd-space-folder" />
-                <span className="hd-space-label">{spaceName(s)}</span>
-                <IconChevronDown size={12} className="hd-space-chev" />
-              </button>
-            )}
-            {online &&
-              sidebarMode === "hidden" &&
-              (termIndex.blocked > 0 || termIndex.working > 0) && (
+              {online && (
                 <button
-                  className={`hd-top-agent-pill${termIndex.blocked ? " hd-urgent" : ""}`}
-                  title={
-                    termIndex.blocked > 0
-                      ? t("urgentBlockedCount", { count: termIndex.blocked })
-                      : t("urgentWorkingCount", { count: termIndex.working })
-                  }
-                  onClick={() => {
-                    if (termIndex.urgentAddress)
-                      fire("agent.focus", { terminal: termIndex.urgentAddress });
-                    else setSidebarMode("open");
-                  }}
+                  className="hd-icon-button hd-sidebar-toggle"
+                  aria-label={sidebarMode === "hidden" ? t("expandSidebar") : t("hideSidebar")}
+                  title={sidebarMode === "hidden" ? t("expandSidebar") : t("hideSidebarFull")}
+                  aria-pressed={sidebarMode !== "hidden"}
+                  onClick={toggleSidebarVisibility}
                 >
-                  {termIndex.blocked > 0 ? (
-                    <>
-                      <span className="hd-pill-full">
-                        {t("urgentBlockedCount", { count: termIndex.blocked })}
-                      </span>
-                      <span className="hd-pill-compact">
-                        <span className="hd-tab-dot" data-status="blocked" aria-hidden="true" />
-                        {termIndex.blocked}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <IconSpinner size={11} />
-                      <span className="hd-pill-full">
-                        {t("urgentWorkingCount", { count: termIndex.working })}
-                      </span>
-                      <span className="hd-pill-compact">{termIndex.working}</span>
-                    </>
-                  )}
+                  <IconPanelLeft size={16} />
                 </button>
               )}
-          </div>
-          <div className="hd-actions">
-            {online && (
+              <strong className="hd-brand-title">{t("name")}</strong>
+              <span
+                className={"hd-state-pill hd-state-" + w.phase}
+                title={t(w.phase)}
+                aria-label={t(w.phase)}
+              >
+                <span className="hd-state-label">{t(w.phase)}</span>
+              </span>
+              {online && sidebarMode !== "open" && s && (
+                <button
+                  className="hd-top-space-pill"
+                  title={t("switchSpaceOrTab")}
+                  onClick={() => popup("picker")}
+                >
+                  <IconFolder size={14} className="hd-space-folder" />
+                  <span className="hd-space-label">{spaceName(s)}</span>
+                  <IconChevronDown size={12} className="hd-space-chev" />
+                </button>
+              )}
+              {online &&
+                sidebarMode === "hidden" &&
+                (termIndex.blocked > 0 || termIndex.working > 0) && (
+                  <button
+                    className={`hd-top-agent-pill${termIndex.blocked ? " hd-urgent" : ""}`}
+                    title={
+                      termIndex.blocked > 0
+                        ? t("urgentBlockedCount", { count: termIndex.blocked })
+                        : t("urgentWorkingCount", { count: termIndex.working })
+                    }
+                    onClick={() => {
+                      if (termIndex.urgentAddress)
+                        fire("agent.focus", { terminal: termIndex.urgentAddress });
+                      else setSidebarMode("open");
+                    }}
+                  >
+                    {termIndex.blocked > 0 ? (
+                      <>
+                        <span className="hd-pill-full">
+                          {t("urgentBlockedCount", { count: termIndex.blocked })}
+                        </span>
+                        <span className="hd-pill-compact">
+                          <span className="hd-tab-dot" data-status="blocked" aria-hidden="true" />
+                          {termIndex.blocked}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <IconSpinner size={11} />
+                        <span className="hd-pill-full">
+                          {t("urgentWorkingCount", { count: termIndex.working })}
+                        </span>
+                        <span className="hd-pill-compact">{termIndex.working}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+            </div>
+            <div className="hd-actions">
+              {online && (
+                <button
+                  className="hd-icon-button"
+                  data-active={touchDockVisible ? "true" : undefined}
+                  aria-pressed={touchDockVisible}
+                  aria-label={t("toggleTouchBar")}
+                  title={t("toggleTouchBar")}
+                  onClick={() => setPrefs({ ...prefs, touchBar: touchDockVisible ? "off" : "on" })}
+                >
+                  <IconKeyboard size={15} />
+                </button>
+              )}
+              {online && (
+                <button
+                  className="hd-icon-button hd-action-picker"
+                  aria-label={t("jumpSpaceOrTab")}
+                  title={t("jumpSpaceOrTab")}
+                  onClick={() => popup("picker")}
+                >
+                  <IconSearch size={15} />
+                </button>
+              )}
               <button
                 className="hd-icon-button"
-                data-active={touchDockVisible ? "true" : undefined}
-                aria-pressed={touchDockVisible}
-                aria-label={t("toggleTouchBar")}
-                title={t("toggleTouchBar")}
-                onClick={() => setPrefs({ ...prefs, touchBar: touchDockVisible ? "off" : "on" })}
+                aria-label={t("commands")}
+                title={t("commands")}
+                onClick={() => popup("app.palette")}
               >
-                <IconKeyboard size={15} />
+                <IconCommand size={15} />
               </button>
-            )}
-            {online && (
               <button
-                className="hd-icon-button hd-action-picker"
-                aria-label={t("jumpSpaceOrTab")}
-                title={t("jumpSpaceOrTab")}
-                onClick={() => popup("picker")}
+                className="hd-icon-button hd-action-machines"
+                aria-label={t("machines")}
+                title={t("machines")}
+                disabled={!online}
+                onClick={() => popup("machines")}
               >
-                <IconSearch size={15} />
+                <IconServer size={15} />
               </button>
-            )}
-            <button
-              className="hd-icon-button"
-              aria-label={t("commands")}
-              title={t("commands")}
-              onClick={() => popup("app.palette")}
-            >
-              <IconCommand size={15} />
-            </button>
-            <button
-              className="hd-icon-button hd-action-machines"
-              aria-label={t("machines")}
-              title={t("machines")}
-              disabled={!online}
-              onClick={() => popup("machines")}
-            >
-              <IconServer size={15} />
-            </button>
-            <button
-              className="hd-icon-button hd-action-theme"
-              aria-label={t("switchThemeHint", {
-                current: t(`theme.${prefs.theme}` as MessageKey),
-              })}
-              title={t("switchThemeHint", {
-                current: t(`theme.${prefs.theme}` as MessageKey),
-              })}
-              onClick={() => {
-                const idx = WORKBENCH_THEMES.indexOf(prefs.theme);
-                const next = WORKBENCH_THEMES[(idx + 1) % WORKBENCH_THEMES.length]!;
-                setPrefs({ ...prefs, theme: next });
-              }}
-            >
-              {prefs.theme === "soft-dark" || prefs.theme === "warm-dark" ? (
-                <IconMoon size={15} />
-              ) : (
-                <IconSun size={15} />
-              )}
-            </button>
-            <button
-              className="hd-icon-button"
-              aria-label={t("settings")}
-              title={t("settings")}
-              onClick={() => popup("app.settings")}
-            >
-              <IconGear size={15} />
-            </button>
-          </div>
-        </header>
-        {w.error && (
-          <div className="hd-error" role="alert">
-            <IconAlert size={15} className="hd-error-icon" />
-            <span>
-              {w.phase === "off" ? t("connectIncomplete") : ""}
-              {w.error}
-            </span>
-            {w.phase === "off" && (
-              <button className="hd-error-retry" onClick={start}>
-                {t("retryConnect")}
-              </button>
-            )}
-            <button
-              className="hd-icon-btn"
-              aria-label={t("dismissError")}
-              onClick={() => {
-                w.error = "";
-                w.changed();
-              }}
-            >
-              <IconClose size={13} />
-            </button>
-          </div>
-        )}
-        {msg && (
-          <div className="hd-message" role="status">
-            <span>{msg}</span>
-            <span className="hd-spacer" />
-            <button
-              className="hd-icon-btn"
-              aria-label={t("dismissMessage")}
-              onClick={() => Msg("")}
-            >
-              <IconClose size={13} />
-            </button>
-          </div>
-        )}
-        {w.phase === "off" ? (
-          <div className="hd-welcome-stage">
-            <div className="hd-empty hd-welcome">
-              <div className="hd-emblem hd-emblem-hero">
-                <IconWorkbench size={26} />
-              </div>
-              <h2>{t("connectTitle")}</h2>
-              <p>{t("connectHint")}</p>
-              <section className="hd-core-picker" aria-label={t("coreCandidatesTitle")}>
-                <div className="hd-core-picker-head">
-                  <div className="hd-core-picker-title">
-                    <strong>{t("coreCandidatesTitle")}</strong>
-                    {coreInfo && <small className="hd-count">{coreInfo.candidates.length}</small>}
-                  </div>
-                  <div className="hd-core-picker-meta">
-                    {coreInfo && (
-                      <span className="hd-core-meta-text" title={coreInfo.hostname}>
-                        {coreInfo.hostname ? `${coreInfo.hostname} · ` : ""}
-                        {coreInfo.session
-                          ? t("coreSessionNamed", { session: coreInfo.session })
-                          : t("coreSessionDefault")}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="hd-icon-btn hd-core-refresh"
-                      aria-label={t("coreCandidatesRescan")}
-                      title={t("coreCandidatesRescan")}
-                      disabled={coreLoading || coreSwitching}
-                      onClick={() => void loadCoreCandidates(true)}
-                    >
-                      <IconRefresh size={13} className={coreLoading ? "hd-spin" : undefined} />
-                    </button>
-                  </div>
-                </div>
-                {coreInfo?.configuredError && coreInfo.configuredPath && (
-                  <div className="hd-core-warn" role="status">
-                    <IconAlert size={13} />
-                    <span>{t("coreConfiguredMissing", { path: coreInfo.configuredPath })}</span>
-                  </div>
-                )}
-                {coreLoading && !coreInfo ? (
-                  <div className="hd-core-state">
-                    <IconSpinner size={13} />
-                    <span>{t("coreCandidatesScanning")}</span>
-                  </div>
-                ) : coreError && !coreInfo ? (
-                  <div
-                    className={`hd-core-state${/404|not found|not mounted/i.test(coreError) ? " hd-core-state-hint" : " hd-core-state-error"}`}
-                    role="status"
-                  >
-                    <IconAlert size={14} />
-                    <span>
-                      {/404|not found/i.test(coreError)
-                        ? t("coreHostRestartNeeded")
-                        : t("coreCandidatesError", { error: coreError })}
-                    </span>
-                  </div>
-                ) : coreInfo && coreInfo.candidates.length > 0 ? (
-                  <>
-                    <div
-                      className="hd-core-list"
-                      role="radiogroup"
-                      aria-label={t("coreCandidatesTitle")}
-                    >
-                      {coreInfo.candidates.map((c) => {
-                        const metaParts: string[] = [];
-                        if (c.resolvedDisplayPath && c.resolvedDisplayPath !== c.displayPath)
-                          metaParts.push(`→ ${c.resolvedDisplayPath}`);
-                        if (c.aliases.length > 0)
-                          metaParts.push(t("coreAliasesCount", { count: c.aliases.length }));
-                        return (
-                          <button
-                            key={c.path}
-                            type="button"
-                            role="radio"
-                            aria-checked={c.selected}
-                            className="hd-core-option"
-                            data-selected={c.selected ? "true" : undefined}
-                            disabled={coreSwitching}
-                            title={c.path}
-                            onClick={() => {
-                              if (!c.selected) void pickCoreCandidate(c.path);
-                            }}
-                          >
-                            <span className="hd-core-radio" aria-hidden="true" />
-                            <span className="hd-core-main">
-                              <code className="hd-core-path">{c.displayPath}</code>
-                              {metaParts.length > 0 && (
-                                <span className="hd-core-sub" title={c.resolvedPath}>
-                                  {metaParts.join(" · ")}
-                                </span>
-                              )}
-                            </span>
-                            <span className="hd-core-tags">
-                              <span className="hd-core-ver">hc {c.version}</span>
-                              <span className="hd-core-origin">{coreOriginLabel(t, c.origin)}</span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {coreError && (
-                      <div className="hd-core-warn" role="status">
-                        <IconAlert size={13} />
-                        <span>{coreError}</span>
-                      </div>
-                    )}
-                    <div className="hd-core-foot">{t("coreCandidatesHint")}</div>
-                  </>
+              <button
+                className="hd-icon-button hd-action-theme"
+                aria-label={t("switchThemeHint", {
+                  current: t(`theme.${prefs.theme}` as MessageKey),
+                })}
+                title={t("switchThemeHint", {
+                  current: t(`theme.${prefs.theme}` as MessageKey),
+                })}
+                onClick={() => {
+                  const idx = WORKBENCH_THEMES.indexOf(prefs.theme);
+                  const next = WORKBENCH_THEMES[(idx + 1) % WORKBENCH_THEMES.length]!;
+                  setPrefs({ ...prefs, theme: next });
+                }}
+              >
+                {prefs.theme === "soft-dark" || prefs.theme === "warm-dark" ? (
+                  <IconMoon size={15} />
                 ) : (
-                  <div className="hd-core-empty">
-                    <strong>{t("coreCandidatesEmpty")}</strong>
-                    <span>{t("coreCandidatesEmptyHint")}</span>
-                  </div>
+                  <IconSun size={15} />
                 )}
-              </section>
-              <div className="hd-empty-actions">
-                <button
-                  className="hd-primary hd-btn-lg"
-                  disabled={
-                    coreSwitching ||
-                    (!coreLoading && !coreError && coreInfo !== null && !coreInfo.candidates.length)
-                  }
-                  onClick={start}
-                >
-                  {t("connect")}
-                </button>
-                <button className="hd-outline hd-btn-lg" onClick={() => popup("app.welcome")}>
-                  {t("quickStart")}
-                </button>
-              </div>
-              <div className="hd-welcome-facts">
-                <div>
-                  <strong>{t("welcomeFact1Title")}</strong>
-                  <span>{t("welcomeFact1Desc")}</span>
-                </div>
-                <div>
-                  <strong>{t("welcomeFact2Title")}</strong>
-                  <span>{t("welcomeFact2Desc")}</span>
-                </div>
-                <div>
-                  <strong>{t("welcomeFact3Title")}</strong>
-                  <span>{t("welcomeFact3Desc")}</span>
-                </div>
-              </div>
+              </button>
+              <button
+                className="hd-icon-button"
+                aria-label={t("settings")}
+                title={t("settings")}
+                onClick={() => popup("app.settings")}
+              >
+                <IconGear size={15} />
+              </button>
             </div>
-          </div>
-        ) : (
-          <>
-            <main className="hd-composition" style={{ zoom: prefs.zoom }}>
-              {composition && region(composition)}
-            </main>
-            {touchDockVisible && (
-              <TouchDock
-                terminalKey={activeTerminalAddr}
-                isTouchPrimary={touchEnv.coarsePointer || touchEnv.hoverNone}
-                disabled={!activeTerminalAddr}
-                sticky={stickyMods}
-                onStickyChange={setStickyMods}
-                onSendKey={onTouchSendKey}
-                onSendText={onTouchSendText}
-                onSubmitComposer={onTouchSubmitComposer}
-                onPasteClipboard={onTouchPasteClipboard}
-                onAttachFiles={onTouchAttachFiles}
-                onFocusTerminal={onTouchFocusTerminal}
-                onBlurTerminal={onTouchBlurTerminal}
-                onNotice={Msg}
-              />
-            )}
-            {!inlineStatus && <footer className="hd-status">{statusBarContent}</footer>}
-          </>
-        )}
-        {peek && online && (
-          <>
-            <div
-              className="hd-peek-scrim"
-              onClick={() => w.view({ type: "terminal.peek", terminal: null })}
-            />
-            <div className="hd-peek" role="region" aria-label={t("terminalPreview")}>
-              <PeekBar
-                terminal={peek}
-                onAction={action}
-                onClose={() => w.view({ type: "terminal.peek", terminal: null })}
-                canKeep={
-                  w.docs.has(where(peek.address)[0]) && !w.failures.has(where(peek.address)[0])
-                }
-              />
-              {terminal(peek.address, undefined, true)}
+          </header>
+          {w.error && (
+            <div className="hd-error" role="alert">
+              <IconAlert size={15} className="hd-error-icon" />
+              <span>
+                {w.phase === "off" ? t("connectIncomplete") : ""}
+                {w.error}
+              </span>
+              {w.phase === "off" && (
+                <button className="hd-error-retry" onClick={start}>
+                  {t("retryConnect")}
+                </button>
+              )}
+              <button
+                className="hd-icon-btn"
+                aria-label={t("dismissError")}
+                onClick={() => {
+                  w.error = "";
+                  w.changed();
+                }}
+              >
+                <IconClose size={13} />
+              </button>
             </div>
-          </>
-        )}
-        {toasts.length > 0 && (
-          <div className="hd-toasts" aria-label={t("notifications")}>
-            {toasts.map((toast) => (
-              <div className="hd-toast" role="status" key={toast.id}>
-                <span className="hd-tab-dot" data-status={toast.kind} aria-hidden="true" />
-                <button
-                  className="hd-toast-main"
-                  onClick={() => {
-                    fire("agent.focus", { terminal: toast.address });
-                    setToasts((prev) => dismissToast(prev, toast.id));
-                  }}
-                >
-                  <strong>{toast.address}</strong>
-                  <span>{statusLabel(t, toast.kind)}</span>
-                </button>
-                <button
-                  className="hd-toast-close"
-                  aria-label={t("dismissNotice")}
-                  onClick={() => setToasts((prev) => dismissToast(prev, toast.id))}
-                >
-                  <IconClose size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        {modal && (
-          <Modal
-            size={modalSize}
-            title={
-              {
-                "app.settings": t("settings"),
-                "app.palette": t("commands"),
-                launch: t("newTerminal"),
-                machines: t("machines"),
-                picker: t("modal.picker"),
-                menu: t("modal.pane", { target: String(detail.address || detail.pane) }),
-                "app.welcome": t("modal.welcome"),
-                "app.help": t("modal.help"),
-                "app.feedback": t("modal.feedback"),
-                updates: t("modal.updates"),
-                "space-menu": t("modal.space", { id: String(detail.id) }),
-                "tab-menu": t("modal.tab", { id: String(detail.id) }),
-              }[modal] ?? modal
-            }
-            close={() => M("")}
-          >
-            {modal === "launch" ? (
-              <Launcher w={w} kind={detail.kind} close={() => M("")} />
-            ) : modal === "machines" ? (
-              <Machines w={w} ask={ask} />
-            ) : modal === "app.settings" ? (
-              <>
-                <Settings
-                  prefs={prefs}
-                  set={setPrefs}
-                  section={detail.section}
-                  w={w}
-                  coreInfo={coreInfo}
-                  coreLoading={coreLoading}
-                  coreError={coreError}
-                  onLoadCore={loadCoreCached}
-                  onRefreshCore={refreshCoreNow}
-                />
-                <footer className="hd-settings-footer">
-                  {online && (
-                    <button className="hd-ghost" onClick={() => popup("machines")}>
-                      {t("machines")}
-                    </button>
+          )}
+          {msg && (
+            <div className="hd-message" role="status">
+              <span>{msg}</span>
+              <span className="hd-spacer" />
+              <button
+                className="hd-icon-btn"
+                aria-label={t("dismissMessage")}
+                onClick={() => Msg("")}
+              >
+                <IconClose size={13} />
+              </button>
+            </div>
+          )}
+          {w.phase === "off" ? (
+            <div className="hd-welcome-stage">
+              <div className="hd-empty hd-welcome">
+                <div className="hd-emblem hd-emblem-hero">
+                  <IconWorkbench size={26} />
+                </div>
+                <h2>{t("connectTitle")}</h2>
+                <p>{t("connectHint")}</p>
+                <section className="hd-core-picker" aria-label={t("coreCandidatesTitle")}>
+                  <div className="hd-core-picker-head">
+                    <div className="hd-core-picker-title">
+                      <strong>{t("coreCandidatesTitle")}</strong>
+                      {coreInfo && <small className="hd-count">{coreInfo.candidates.length}</small>}
+                    </div>
+                    <div className="hd-core-picker-meta">
+                      {coreInfo && (
+                        <span className="hd-core-meta-text" title={coreInfo.hostname}>
+                          {coreInfo.hostname ? `${coreInfo.hostname} · ` : ""}
+                          {coreInfo.session
+                            ? t("coreSessionNamed", { session: coreInfo.session })
+                            : t("coreSessionDefault")}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="hd-icon-btn hd-core-refresh"
+                        aria-label={t("coreCandidatesRescan")}
+                        title={t("coreCandidatesRescan")}
+                        disabled={coreLoading || coreSwitching}
+                        onClick={() => void loadCoreCandidates(true)}
+                      >
+                        <IconRefresh size={13} className={coreLoading ? "hd-spin" : undefined} />
+                      </button>
+                    </div>
+                  </div>
+                  {coreInfo?.configuredError && coreInfo.configuredPath && (
+                    <div className="hd-core-warn" role="status">
+                      <IconAlert size={13} />
+                      <span>{t("coreConfiguredMissing", { path: coreInfo.configuredPath })}</span>
+                    </div>
                   )}
-                  <button className="hd-ghost" onClick={() => popup("updates")}>
-                    {t("checkUpdates")}
+                  {coreLoading && !coreInfo ? (
+                    <div className="hd-core-state">
+                      <IconSpinner size={13} />
+                      <span>{t("coreCandidatesScanning")}</span>
+                    </div>
+                  ) : coreError && !coreInfo ? (
+                    <div
+                      className={`hd-core-state${/404|not found|not mounted/i.test(coreError) ? " hd-core-state-hint" : " hd-core-state-error"}`}
+                      role="status"
+                    >
+                      <IconAlert size={14} />
+                      <span>
+                        {/404|not found/i.test(coreError)
+                          ? t("coreHostRestartNeeded")
+                          : t("coreCandidatesError", { error: coreError })}
+                      </span>
+                    </div>
+                  ) : coreInfo && coreInfo.candidates.length > 0 ? (
+                    <>
+                      <div
+                        className="hd-core-list"
+                        role="radiogroup"
+                        aria-label={t("coreCandidatesTitle")}
+                      >
+                        {coreInfo.candidates.map((c) => {
+                          const metaParts: string[] = [];
+                          if (c.resolvedDisplayPath && c.resolvedDisplayPath !== c.displayPath)
+                            metaParts.push(`→ ${c.resolvedDisplayPath}`);
+                          if (c.aliases.length > 0)
+                            metaParts.push(t("coreAliasesCount", { count: c.aliases.length }));
+                          return (
+                            <button
+                              key={c.path}
+                              type="button"
+                              role="radio"
+                              aria-checked={c.selected}
+                              className="hd-core-option"
+                              data-selected={c.selected ? "true" : undefined}
+                              disabled={coreSwitching}
+                              title={c.path}
+                              onClick={() => {
+                                if (!c.selected) void pickCoreCandidate(c.path);
+                              }}
+                            >
+                              <span className="hd-core-radio" aria-hidden="true" />
+                              <span className="hd-core-main">
+                                <code className="hd-core-path">{c.displayPath}</code>
+                                {metaParts.length > 0 && (
+                                  <span className="hd-core-sub" title={c.resolvedPath}>
+                                    {metaParts.join(" · ")}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="hd-core-tags">
+                                <span className="hd-core-ver">hc {c.version}</span>
+                                <span className="hd-core-origin">
+                                  {coreOriginLabel(t, c.origin)}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {coreError && (
+                        <div className="hd-core-warn" role="status">
+                          <IconAlert size={13} />
+                          <span>{coreError}</span>
+                        </div>
+                      )}
+                      <div className="hd-core-foot">{t("coreCandidatesHint")}</div>
+                    </>
+                  ) : (
+                    <div className="hd-core-empty">
+                      <strong>{t("coreCandidatesEmpty")}</strong>
+                      <span>{t("coreCandidatesEmptyHint")}</span>
+                    </div>
+                  )}
+                </section>
+                <div className="hd-empty-actions">
+                  <button
+                    className="hd-primary hd-btn-lg"
+                    disabled={
+                      coreSwitching ||
+                      (!coreLoading &&
+                        !coreError &&
+                        coreInfo !== null &&
+                        !coreInfo.candidates.length)
+                    }
+                    onClick={start}
+                  >
+                    {t("connect")}
                   </button>
-                  <button className="hd-ghost" onClick={() => popup("app.help")}>
-                    {t("shortcuts")}
+                  <button className="hd-outline hd-btn-lg" onClick={() => popup("app.welcome")}>
+                    {t("quickStart")}
                   </button>
-                </footer>
-              </>
-            ) : modal === "updates" ? (
-              <Updates w={w} auto={detail.auto} />
-            ) : modal === "app.palette" ? (
-              <Palette
-                keys={prefs.keys}
-                run={async (c, a) => {
-                  await run(c, a);
-                  M("");
-                }}
+                </div>
+                <div className="hd-welcome-facts">
+                  <div>
+                    <strong>{t("welcomeFact1Title")}</strong>
+                    <span>{t("welcomeFact1Desc")}</span>
+                  </div>
+                  <div>
+                    <strong>{t("welcomeFact2Title")}</strong>
+                    <span>{t("welcomeFact2Desc")}</span>
+                  </div>
+                  <div>
+                    <strong>{t("welcomeFact3Title")}</strong>
+                    <span>{t("welcomeFact3Desc")}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <main className="hd-composition" style={{ zoom: prefs.zoom }}>
+                {composition && region(composition)}
+              </main>
+              {touchDockVisible && (
+                <TouchDock
+                  terminalKey={activeTerminalAddr}
+                  isTouchPrimary={touchEnv.coarsePointer || touchEnv.hoverNone}
+                  disabled={!activeTerminalAddr}
+                  sticky={stickyMods}
+                  onStickyChange={setStickyMods}
+                  onSendKey={onTouchSendKey}
+                  onSendText={onTouchSendText}
+                  onSubmitComposer={onTouchSubmitComposer}
+                  onPasteClipboard={onTouchPasteClipboard}
+                  onAttachFiles={onTouchAttachFiles}
+                  onFocusTerminal={onTouchFocusTerminal}
+                  onBlurTerminal={onTouchBlurTerminal}
+                  onNotice={Msg}
+                />
+              )}
+              {!inlineStatus && <footer className="hd-status">{statusBarContent}</footer>}
+            </>
+          )}
+          {peek && online && (
+            <>
+              <div
+                className="hd-peek-scrim"
+                onClick={() => w.view({ type: "terminal.peek", terminal: null })}
               />
-            ) : modal === "picker" ? (
-              <Picker items={picker} />
-            ) : modal === "menu" ? (
-              options([
-                [t("termFind"), "terminal.search"],
-                [t("termCopySelection"), "terminal.copy"],
-                [t("termPaste"), "terminal.paste"],
-                [t("termSelectAll"), "terminal.select_all", { terminal: detail.address }],
-                [t("termClearSelection"), "terminal.clear_selection", { terminal: detail.address }],
-                [t("splitRight"), "pane.split", { pane: detail.pane, direction: "right" }],
-                [t("splitDown"), "pane.split", { pane: detail.pane, direction: "down" }],
-                [t("zoomOrRestore"), "pane.zoom", { pane: detail.pane }],
-                [t("rename"), "pane.rename", { pane: detail.pane }],
-                ...(detail.address && termIndex.byAddress.get(detail.address)?.parent
-                  ? ([[t("parkKeepRunning"), "terminal.park", { terminal: detail.address }]] as [
-                      string,
-                      string,
-                      Args?,
-                    ][])
-                  : []),
-                [t("closeAndKill"), "pane.close", { pane: detail.pane }],
-              ])
-            ) : modal === "space-menu" || modal === "tab-menu" ? (
-              options([
-                [
-                  t("rename"),
-                  modal === "space-menu" ? "space.rename" : "tab.rename",
-                  { id: detail.id },
-                ],
-                ...(modal === "tab-menu"
-                  ? [
-                      [t("newTab"), "tab.new", { space: s?.id }] as [string, string, Args],
-                      [t("settleKeepRunning"), "tab.settle", { id: detail.id }] as [
+              <div className="hd-peek" role="region" aria-label={t("terminalPreview")}>
+                <PeekBar
+                  terminal={peek}
+                  onAction={action}
+                  onClose={() => w.view({ type: "terminal.peek", terminal: null })}
+                  canKeep={
+                    w.docs.has(where(peek.address)[0]) && !w.failures.has(where(peek.address)[0])
+                  }
+                />
+                {terminal(peek.address, undefined, true)}
+              </div>
+            </>
+          )}
+          {toasts.length > 0 && (
+            <div className="hd-toasts" aria-label={t("notifications")}>
+              {toasts.map((toast) => (
+                <div className="hd-toast" role="status" key={toast.id}>
+                  <span className="hd-tab-dot" data-status={toast.kind} aria-hidden="true" />
+                  <button
+                    className="hd-toast-main"
+                    onClick={() => {
+                      fire("agent.focus", { terminal: toast.address });
+                      setToasts((prev) => dismissToast(prev, toast.id));
+                    }}
+                  >
+                    <strong>{toast.address}</strong>
+                    <span>{statusLabel(t, toast.kind)}</span>
+                  </button>
+                  <button
+                    className="hd-toast-close"
+                    aria-label={t("dismissNotice")}
+                    onClick={() => setToasts((prev) => dismissToast(prev, toast.id))}
+                  >
+                    <IconClose size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {modal && (
+            <Modal
+              size={modalSize}
+              title={
+                {
+                  "app.settings": t("settings"),
+                  "app.palette": t("commands"),
+                  launch: t("newTerminal"),
+                  machines: t("machines"),
+                  picker: t("modal.picker"),
+                  menu: t("modal.pane", { target: String(detail.address || detail.pane) }),
+                  "app.welcome": t("modal.welcome"),
+                  "app.help": t("modal.help"),
+                  "app.feedback": t("modal.feedback"),
+                  updates: t("modal.updates"),
+                  "space-menu": t("modal.space", { id: String(detail.id) }),
+                  "tab-menu": t("modal.tab", { id: String(detail.id) }),
+                }[modal] ?? modal
+              }
+              close={() => M("")}
+            >
+              {modal === "launch" ? (
+                <Launcher w={w} kind={detail.kind} close={() => M("")} />
+              ) : modal === "machines" ? (
+                <Machines w={w} ask={ask} />
+              ) : modal === "app.settings" ? (
+                <>
+                  <Settings
+                    prefs={prefs}
+                    set={setPrefs}
+                    section={detail.section}
+                    w={w}
+                    coreInfo={coreInfo}
+                    coreLoading={coreLoading}
+                    coreError={coreError}
+                    onLoadCore={loadCoreCached}
+                    onRefreshCore={refreshCoreNow}
+                  />
+                  <footer className="hd-settings-footer">
+                    {online && (
+                      <button className="hd-ghost" onClick={() => popup("machines")}>
+                        {t("machines")}
+                      </button>
+                    )}
+                    <button className="hd-ghost" onClick={() => popup("updates")}>
+                      {t("checkUpdates")}
+                    </button>
+                    <button className="hd-ghost" onClick={() => popup("app.help")}>
+                      {t("shortcuts")}
+                    </button>
+                  </footer>
+                </>
+              ) : modal === "updates" ? (
+                <Updates w={w} auto={detail.auto} />
+              ) : modal === "app.palette" ? (
+                <Palette
+                  keys={prefs.keys}
+                  run={async (c, a) => {
+                    await run(c, a);
+                    M("");
+                  }}
+                />
+              ) : modal === "picker" ? (
+                <Picker items={picker} />
+              ) : modal === "menu" ? (
+                options([
+                  [t("termFind"), "terminal.search"],
+                  [t("termCopySelection"), "terminal.copy"],
+                  [t("termPaste"), "terminal.paste"],
+                  [t("termSelectAll"), "terminal.select_all", { terminal: detail.address }],
+                  [
+                    t("termClearSelection"),
+                    "terminal.clear_selection",
+                    { terminal: detail.address },
+                  ],
+                  [t("splitRight"), "pane.split", { pane: detail.pane, direction: "right" }],
+                  [t("splitDown"), "pane.split", { pane: detail.pane, direction: "down" }],
+                  [t("zoomOrRestore"), "pane.zoom", { pane: detail.pane }],
+                  [t("rename"), "pane.rename", { pane: detail.pane }],
+                  ...(detail.address && termIndex.byAddress.get(detail.address)?.parent
+                    ? ([[t("parkKeepRunning"), "terminal.park", { terminal: detail.address }]] as [
                         string,
                         string,
-                        Args,
-                      ],
-                    ]
-                  : []),
-                [
-                  t("closeAndKill"),
-                  modal === "space-menu" ? "space.close" : "tab.close",
-                  { id: detail.id },
-                ],
-              ])
-            ) : modal === "app.help" ? (
-              <KeyHelp keys={prefs.keys} />
-            ) : modal === "app.feedback" ? (
-              <Feedback
-                message={detail.message}
-                from={detail.from}
-                layout={chrome.name}
-                core={w.hello?.version}
-              />
-            ) : (
-              <Welcome
-                connected={online}
-                connect={() => {
-                  M("");
-                  start();
-                }}
-                launch={() => popup("launch", { kind: "space" })}
-                machines={() => popup("machines")}
-              />
-            )}
-          </Modal>
-        )}
-        {question && (
-          <Prompt
-            key={question.text}
-            text={question.text}
-            initial={question.value}
-            answer={question.answer}
-          />
-        )}
-      </section>
-    </I18nContext.Provider>
+                        Args?,
+                      ][])
+                    : []),
+                  [t("closeAndKill"), "pane.close", { pane: detail.pane }],
+                ])
+              ) : modal === "space-menu" || modal === "tab-menu" ? (
+                options([
+                  [
+                    t("rename"),
+                    modal === "space-menu" ? "space.rename" : "tab.rename",
+                    { id: detail.id },
+                  ],
+                  ...(modal === "tab-menu"
+                    ? [
+                        [t("newTab"), "tab.new", { space: s?.id }] as [string, string, Args],
+                        [t("settleKeepRunning"), "tab.settle", { id: detail.id }] as [
+                          string,
+                          string,
+                          Args,
+                        ],
+                      ]
+                    : []),
+                  [
+                    t("closeAndKill"),
+                    modal === "space-menu" ? "space.close" : "tab.close",
+                    { id: detail.id },
+                  ],
+                ])
+              ) : modal === "app.help" ? (
+                <KeyHelp keys={prefs.keys} />
+              ) : modal === "app.feedback" ? (
+                <Feedback
+                  message={detail.message}
+                  from={detail.from}
+                  layout={chrome.name}
+                  core={w.hello?.version}
+                />
+              ) : (
+                <Welcome
+                  connected={online}
+                  connect={() => {
+                    M("");
+                    start();
+                  }}
+                  launch={() => popup("launch", { kind: "space" })}
+                  machines={() => popup("machines")}
+                />
+              )}
+            </Modal>
+          )}
+          {question && (
+            <Prompt
+              key={question.text}
+              text={question.text}
+              initial={question.value}
+              answer={question.answer}
+            />
+          )}
+        </section>
+      </I18nContext.Provider>
+    </HostEnvContext.Provider>
   );
 }

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { knownAgents, mergePrograms } from "../src/host/programs.ts";
-import { HerdrHost } from "../src/host/index.ts";
+import { knownAgents, mergePrograms } from "../src/backend/programs.ts";
+import { HerdrHost } from "../src/backend/index.ts";
 
 test("program overrides replace fields, add agents and ignore malformed entries", () => {
   const base = mergePrograms(null);

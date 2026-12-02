@@ -13,7 +13,7 @@ import {
   swipePage,
   toggleStickyModifier,
   TOUCH_KEY_PAGES,
-} from "../src/model/touch-input.ts";
+} from "../src/frontend/model/touch-input.ts";
 import {
   AdaptivePtyScrollPacer,
   encodeMouseWheel,
@@ -21,8 +21,8 @@ import {
   normalizeWheelDeltaY,
   stepInertia,
   TouchVelocityTracker,
-} from "../src/model/touch-scroll.ts";
-import { sendKey } from "../src/surface/keys.ts";
+} from "../src/frontend/model/touch-scroll.ts";
+import { sendKey } from "../src/frontend/surface/keys.ts";
 
 test("touch key pages expose 4 balanced pages and valid terminal keystrokes", () => {
   assert.equal(TOUCH_KEY_PAGES.length, 4);

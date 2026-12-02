@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Workspace } from "../src/model/workspace.ts";
-import { Api } from "../src/api.ts";
-import { act, type Controls } from "../src/model/actions.ts";
-import { ScreenBus } from "../src/host/screens.ts";
-import { descriptors, schemas, uplink } from "../src/contract.ts";
-import { newTab, terminalPane } from "../src/layout/document.ts";
-import { modelRects } from "../src/layout/tree.ts";
+import { Workspace } from "../src/frontend/model/workspace.ts";
+import { createDshClient } from "../src/dsh/transport.ts";
+import { act, type Controls } from "../src/frontend/model/actions.ts";
+import { ScreenBus } from "../src/backend/screens.ts";
+import { descriptors, schemas, uplink } from "../src/dsh/typert.ts";
+import { newTab, terminalPane } from "../src/frontend/layout/document.ts";
+import { modelRects } from "../src/frontend/layout/tree.ts";
 
 const doc = () => ({
   spaces: [
@@ -103,7 +103,7 @@ function harness(make = doc) {
       },
     },
   );
-  const w = new Workspace(new Api(() => endpoints));
+  const w = new Workspace(createDshClient(() => endpoints));
   w.select("");
   async function boot() {
     w.phase = "online";

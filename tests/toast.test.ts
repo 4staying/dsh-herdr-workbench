@@ -6,7 +6,7 @@ import {
   enqueueToast,
   pruneToasts,
   type Toast,
-} from "../src/model/toast.ts";
+} from "../src/frontend/model/toast.ts";
 
 const t = (id: string, address: string, kind: string, at = 1000): Toast => ({
   id,

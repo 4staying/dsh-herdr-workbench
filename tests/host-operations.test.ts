@@ -10,8 +10,8 @@ import {
   shortenHome,
   sshCandidates,
   versionCompare,
-} from "../src/host/discovery.ts";
-import { launchArgv, winLaunch } from "../src/host/launch.ts";
+} from "../src/backend/discovery.ts";
+import { launchArgv, winLaunch } from "../src/backend/launch.ts";
 
 const fail = () => assert.fail("unexpected hc connect RPC");
 test("unsafe wire layout numbers and duplicate keys cannot round-trip into CAS", async (t) => {

@@ -1,6 +1,7 @@
 import { build, transform, type Plugin } from "esbuild";
 import { mkdir, copyFile, writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { exportProtocolSpec } from "../src/protocol/spec.ts";
 const minifyCssText: Plugin = {
   name: "minify-css-text",
   setup(b) {
@@ -28,6 +29,10 @@ const commands = Object.fromEntries(
 );
 await mkdir("src/generated", { recursive: true });
 await writeFile("src/generated/commands.json", JSON.stringify(commands, null, 2) + "\n");
+await writeFile(
+  "src/generated/protocol-spec.json",
+  JSON.stringify(exportProtocolSpec(), null, 2) + "\n",
+);
 await mkdir("bundle/dist", { recursive: true });
 await mkdir("bundle/licenses", { recursive: true });
 for (const [a, b] of [
@@ -39,10 +44,10 @@ for (const [a, b] of [
 await Promise.all([
   build({
     entryPoints: {
-      index: "src/service.ts",
+      index: "src/dsh/index.ts",
       "herdr-cli": "scripts/herdr.ts",
-      typert: "src/contract.ts",
-      remote: "src/contract.ts",
+      typert: "src/dsh/typert.ts",
+      remote: "src/dsh/typert.ts",
     },
     bundle: true,
     outdir: "bundle/dist",
@@ -52,7 +57,7 @@ await Promise.all([
     logLevel: "info",
   }),
   build({
-    entryPoints: ["src/client.tsx"],
+    entryPoints: ["src/dsh/client.tsx"],
     bundle: true,
     format: "cjs",
     platform: "browser",

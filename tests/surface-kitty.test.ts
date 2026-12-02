@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import xterm from "@xterm/xterm";
 import type { Terminal } from "@xterm/xterm";
-import { kittyMode, kittyKey, kittyStroke } from "../src/surface/kitty-keys.ts";
-import { KittyFramer, KittyImages } from "../src/surface/kitty-graphics.ts";
+import { kittyMode, kittyKey, kittyStroke } from "../src/frontend/surface/kitty-keys.ts";
+import { KittyFramer, KittyImages } from "../src/frontend/surface/kitty-graphics.ts";
 import {
   diacriticIndex,
   placeholderRuns,
   gridSlice,
   retainKittyPlacementColors,
-} from "../src/surface/kitty-grid.ts";
+} from "../src/frontend/surface/kitty-grid.ts";
 const write = (t: Terminal, b: string) => new Promise<void>((r) => t.write(b, r));
 const open = () => new xterm.Terminal({ allowProposedApi: true, cols: 20, rows: 4 });
 test("Kitty keyboard flag stack/query on real VT, separate normal and alternate screens", async () => {

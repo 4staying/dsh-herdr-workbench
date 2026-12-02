@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, chmod, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import { HerdrHost } from "../src/host/index.ts";
+import { HerdrHost } from "../src/backend/index.ts";
 
 // A real child process speaking the framed hc protocol: no installed hc, no
 // network, no SSH, and no machine state is touched.

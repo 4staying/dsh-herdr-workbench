@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { versionCompare } from "../src/model/version.ts";
+import { versionCompare } from "../src/protocol/version.ts";
 
 test("core versions compare by triple, prerelease and build metadata like the native updater", () => {
   assert.equal(versionCompare("0.1.22", "0.1.21"), 1);

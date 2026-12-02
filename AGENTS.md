@@ -1,48 +1,53 @@
 # AGENTS.md — Coding Agent Guide for `dsh-herdr-app`
 
-**Herdr Workbench** (`@local/dsh-herdr-workbench`) is a DeepSeek Harness (DSH) Desktop plugin that attaches to an existing `herdr-core` via the official `hc` CLI.
+**Herdr Workbench** (`@local/dsh-herdr-workbench`, `0.4.x`) is a decoupled 5-layer terminal & coding-agent workbench attached to `herdr-core` via the official `hc` CLI. In `0.4`, it packages as a DeepSeek Harness (DSH) Desktop plugin (`bundle/`), while keeping its protocol, backend, adapters, and TS frontend strictly isolated so future standalone apps, remote `client -> hub -> agent/compute` topologies, or non-TS backends can plug in cleanly.
 
 ---
 
 ## 1. Core Boundaries
 
-Keep these few hard constraints in mind; outside of them, use your own engineering judgment:
+Keep these hard constraints in mind; outside of them, use your own engineering judgment:
 
 - **Testing**: Prefer offline tests (`npm test`) and the in-memory Desktop harness (`scripts/test-desktop.ts`) rather than live `herdr-core` instances or user SSH configs unless explicitly requested.
-- **Architecture**: Pure TypeScript compiled to JS (`bundle/dist/*`), talking to `herdr-core` via `hc connect` / `hc machine` in `src/host/`. Do not introduce Rust, `node-pty`, `tmux`, or a separate PTY/SSH server.
+- **Runtime stack**: Pure TypeScript compiled to JS (`bundle/dist/*`), talking to `herdr-core` via `hc connect` / `hc machine` in `src/backend/`. Do not introduce Rust, `node-pty`, `tmux`, or a separate PTY/SSH server inside this repo.
+- **Five-layer isolation**: Preserve the strict unidirectional import boundaries enforced by `tests/architecture.test.ts` (see Section 2). Never leak DSH/Cordis/Typert/`bundle/` outside `src/dsh/`.
 - **Lifecycle semantics**: Disconnecting, leaving the panel, closing Peek, Parking a pane, or disabling/uninstalling the plugin must not kill terminals. Only explicit Close Pane / Tab / Space actions terminate terminals.
 - **Privacy**: Do not log terminal body content to console logs, chat output, or test artifacts.
 - **User profile safety**: Do not directly edit the user's DSH profile `package.json` or `cordis.patch.yml` outside this workspace, and regenerate `bundle/dist/`, `bundle/licenses/`, and `src/generated/` through `npm run build` rather than editing them by hand.
 
 ---
 
-## 2. Repository Map
+## 2. Five-Layer Architecture & Import Rules
 
-| Path                | Responsibility                                                                                                                                                                                                                                                                                      |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/service.ts`    | Host-side Cordis `TypertRemoteService` (`HerdrWorkbench`), owner auth, Zod validation, stream bridging, and disposal.                                                                                                                                                                               |
-| `src/client.tsx`    | Client-side Cordis plugin entry (mounts `TYPERT_REMOTE`, registers `locale` and `sidebar.panellist` / `main` slots).                                                                                                                                                                                |
-| `src/contract.ts`   | Shared Typert host/remote descriptors, Zod schemas, and uplink item schema.                                                                                                                                                                                                                         |
-| `src/api.ts`        | Browser wrapper over `ctx.remote.herdrWorkbench` for RPC calls and cancellable streams.                                                                                                                                                                                                             |
-| `src/host/`         | `hc connect` framing (`wire.ts`), event snapshots (`events.ts`), `HerdrHost` (`index.ts`), `ScreenBus` (`screens.ts`), launch/probe (`launch.ts`), discovery (`discovery.ts`), `programs.json` merge (`programs.ts`), local link reveal (`local-link.ts`).                                          |
-| `src/layout/`       | Shared layout CAS (`document.ts`), split tree (`tree.ts`), mutations (`actions.ts`), placement (`placement.ts`), screen state (`screen.ts`), chrome regions (`chrome.ts`), default layouts (`shipped.ts`), browser storage (`store.ts`).                                                            |
-| `src/model/`        | Reactive `Workspace` store (`workspace.ts`), UI/CLI command dispatcher (`actions.ts`), keymap (`keymap.ts`), command palette (`palette.ts`), prefs (`prefs.ts`), toasts (`toast.ts`), labels (`labels.ts`), viewer refcount (`viewer.ts`), script screen snapshot (`script-view.ts`).               |
-| `src/surface/`      | xterm 6 `TerminalPane.tsx`, `AgentList.tsx`, agent state (`agents.ts`), attach controller (`attachment.ts`), Kitty graphics & keyboard (`kitty-graphics.ts`, `kitty-grid.ts`, `kitty-keys.ts`), clipboard/paste (`clipboard.ts`), terminal links/search/selection (`terminal-tools.ts`, `keys.ts`). |
-| `src/ui/`           | `Workbench.tsx`, `PaneTree.tsx`, `Modal.tsx`, `Panels.tsx`, `Extras.tsx`, `Icons.tsx`, `space-badge.ts`, `workbench.css`.                                                                                                                                                                           |
-| `scripts/`          | `build.ts` (esbuild + command/license generation), `herdr.ts` (CLI), `test-desktop.ts` (in-memory DSH Desktop test).                                                                                                                                                                                |
-| `bundle/`           | Installable DSH package (`package.json`, `cordis.patch.yml`, `icon.svg`, `locale/*.json`, `README.md`, built `dist/` & `licenses/`).                                                                                                                                                                |
-| `tests/`            | Node `node:test` offline suite.                                                                                                                                                                                                                                                                     |
-| `src/assets/herdr/` | Vendored upstream `herdr-app` assets (Apache-2.0, commit `4c14b47be28c917022991184ea4cfdb70646aaa7`): default layouts, keymaps, `commands.md`, `programs.json`, `CHANGELOG.md`, `LICENSE`, and sounds.                                                                                              |
+| Path                | Layer | Allowed Imports                                                                    | Responsibility                                                                                                                                                                                                                                                                                           |
+| ------------------- | ----- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/dsh/`          | `[1]` | `src/dsh`, `src/protocol`, `src/adapters`, `src/backend`, `src/frontend`, `bundle` | **DSH Plugin Compatibility Layer**: Cordis `TypertRemoteService` (`service.ts`), DSH client plugin (`client.tsx`), Typert host/remote manifests (`typert.ts`), DSH remote transport (`transport.ts`), DSH host metadata (`host-env.ts`). **Only** layer allowed to touch Cordis, Typert, or `bundle/`.   |
+| `src/backend/`      | `[2]` | `src/backend`, `src/protocol`, `src/assets`, `node:*`                              | **Standalone High-Performance Backend**: Transport-agnostic `HerdrBackend` (`service.ts`), `HerdrHost` (`host.ts`), `hc connect` framing (`wire.ts`), event snapshots (`events.ts`), `ScreenBus` (`screens.ts`), launch/probe (`launch.ts`), discovery (`discovery.ts`), `programs.ts`, `local-link.ts`. |
+| `src/protocol/`     | `[3]` | `src/protocol`, `zod`                                                              | **Language-Agnostic Backend Contract**: Strict Zod input/uplink schemas (`schemas.ts`), typed request/response/stream/capability/transport interfaces (`types.ts`, `transport.ts`), error taxonomy (`errors.ts`), semver (`version.ts`), and Draft 2020-12 JSON Schema spec exporter (`spec.ts`).        |
+| `src/frontend/`     | `[4]` | `src/frontend`, `src/protocol`, `src/assets`, `src/generated`, `react`, `@xterm/*` | **TS High-Performance Frontend**: Transport- & host-agnostic React UI (`ui/`), xterm 6 surface & Kitty protocols (`surface/`), reactive `Workspace` store & touch/scroll/warm-pool models (`model/`), layout CAS/tree/chrome (`layout/`), `i18n.ts`, and `host-env.ts`.                                  |
+| `src/adapters/`     | `[5]` | `src/adapters`, `src/protocol`                                                     | **High-Performance Frontend/Backend Adapters**: SIMD/native base64 codec (`codec.ts`), typed `WorkbenchClientAdapter` (`client.ts`), zero-copy in-process `DirectBackendTransport` (`direct.ts`), and JSON+base64 wire adapters (`wire-client.ts`, `wire-server.ts`).                                    |
+| `scripts/`          | —     | —                                                                                  | `build.ts` (esbuild + `commands.json` / `protocol-spec.json` / license generation), `herdr.ts` (CLI), `test-desktop.ts` (in-memory DSH Desktop test).                                                                                                                                                    |
+| `bundle/`           | —     | —                                                                                  | Installable DSH package (`package.json`, `cordis.patch.yml`, `icon.svg`, `locale/*.json`, `README.md`, built `dist/` & `licenses/`).                                                                                                                                                                     |
+| `tests/`            | —     | —                                                                                  | Node `node:test` offline suite (`architecture.test.ts`, `protocol-adapters.test.ts`, `performance.test.ts`, `packaging.test.ts`, etc.).                                                                                                                                                                  |
+| `src/assets/herdr/` | —     | —                                                                                  | Vendored upstream `herdr-app` assets (Apache-2.0, commit `4c14b47be28c917022991184ea4cfdb70646aaa7`): default layouts, keymaps, `commands.md`, `programs.json`, `CHANGELOG.md`, `LICENSE`, and sounds.                                                                                                   |
+
+### Extending the Contract or Adding a Transport
+
+- **Adding a backend method**: Define schema in `src/protocol/schemas.ts` and types in `src/protocol/types.ts` -> implement in `src/backend/service.ts` -> expose `@Remote` delegate in `src/dsh/service.ts` (Typert descriptors auto-compile from `src/protocol/`) -> consume via `WorkbenchClient` in `src/frontend/` -> run `npm run build` to refresh `src/generated/protocol-spec.json`.
+- **Adding a new transport / remote Hub**: Implement `WorkbenchTransport` (`call`, `stream`, `attach`, optional binary `pasteFileBytes`) or reuse `WireClientTransport` / `WireBackendAdapter` for JSON+base64 transports. Pass the resulting `WorkbenchClient` and a `HostEnvironment` into `<Workbench api={client} host={env} />`.
+- **Host/topology awareness**: Backend capabilities (`topology`, `localLinks`, `coreSelection`, `binaryAttach`) live on `HerdrBackend.capabilities`; non-local topologies refuse `revealLocalLink`. Frontend shell metadata (package name, version, reserved shortcuts, host theme flag) is injected through `HostEnvContext` (`src/frontend/host-env.ts`), never imported from `bundle/package.json`.
 
 ---
 
 ## 3. Verification Commands
 
+Build before running typecheck/tests whenever `src/`, `src/protocol/`, `src/assets/`, or `bundle/package.json` changes, since `npm run build` regenerates `src/generated/commands.json`, `src/generated/protocol-spec.json`, and `bundle/dist/*`:
+
 ```sh
 npm run format
 npm run format:check
-npm run typecheck
 npm run build
+npm run typecheck
 npm test
 node --check bundle/dist/client.js && node --check bundle/dist/index.js
 ```
@@ -55,18 +60,22 @@ DSH_INSTALL_DIR="/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/
 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" scripts/test-desktop.ts
 ```
 
-Tip: `tests/packaging.test.ts` inspects `bundle/dist/*`, so build before running tests when `src/` or `bundle/package.json` changes. To inspect installed DSH Desktop internals (tokens, Cordis, plugin manager, HMR), you can read `/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/` via `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" -e '...'`.
+Tip: To inspect installed DSH Desktop internals (tokens, Cordis, plugin manager, HMR), you can read `/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/` via `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" -e '...'`.
 
 ---
 
 ## 4. Non-Obvious Technical Gotchas
 
-Context worth knowing before touching DSH integration, styles, or xterm:
+Context worth knowing before touching adapters, DSH integration, styles, or xterm:
 
+- **Zero-copy & wire hot paths**:
+  - `HerdrBackend.attach` and `pasteFileBytes` operate on native `Uint8Array` with zero base64 overhead. `DirectBackendTransport` keeps that zero-copy path end-to-end; base64 encoding happens only at JSON wire boundaries (`WireBackendAdapter` / `WireClientTransport` via `src/adapters/codec.ts`).
+  - `src/backend/wire.ts` coalesces queued burst chunks up to 64 KiB, and `src/frontend/surface/coalescer.ts` + `src/frontend/model/warm-pool.ts` keep background tabs warm without blocking foreground frames. Preserve these paths when refactoring.
+  - CI runs on Node 22 (`.github/workflows/release.yml`), so `src/adapters/codec.ts` must keep its Node `Buffer` SIMD and `btoa`/`atob` fallbacks alongside native `Uint8Array.toBase64`/`fromBase64`.
 - **Client bundle externalization**: `bundle/dist/client.js` is built as a self-contained CJS factory where only `react` is external. Do not runtime-import `@deepseek-ai/dsh-client-ui-primitives` or other DSH client packages; rely on DSH CSS variables (`--dsw-alias-*`, `--dsw-specific-*`, `--dsh-frame-*`) instead.
 - **Cordis disposal & uninstall**:
-  - On the host (`src/service.ts`), active `@Remote({ mode: "stream" })` handlers (`watch`, `attach`, `screen`) combine the request `signal` with a service-level `AbortController`, and teardown disposes `ScreenBus` + `HerdrHost` so streams and timers exit immediately on plugin disable/uninstall.
-  - On the client (`src/client.tsx`), `ctx.remote.$mount(TYPERT_REMOTE)` already attaches its own cleanup effect to `ctx`, `locale.register` is registered once on `ctx`, and `slots.inject` / `slots.register` live on the same `scope` inside `ctx.inject(["remote." + ns], ...)`.
+  - On the host (`src/dsh/service.ts` -> `src/backend/service.ts`), active `@Remote({ mode: "stream" })` handlers (`watch`, `attach`, `screen`) combine the request `signal` with `HerdrBackend`'s disposal `AbortController`, and teardown disposes `ScreenBus` + `HerdrHost` so streams and timers exit immediately on plugin disable/uninstall.
+  - On the client (`src/dsh/client.tsx`), `ctx.remote.$mount(TYPERT_REMOTE)` already attaches its own cleanup effect to `ctx`, `locale.register` is registered once on `ctx`, and `slots.inject` / `slots.register` live on the same `scope` inside `ctx.inject(["remote." + ns], ...)`.
   - DSH HMR hot-reloads `bundle/dist/client.js`, while Host changes (`bundle/dist/index.js`) require restarting DSH before reloading or uninstalling cleanly.
 - **DSH theme token quirks**:
   - `--dsw-radius-panel` is `28px` (outer panels/modals only).
@@ -74,5 +83,7 @@ Context worth knowing before touching DSH integration, styles, or xterm:
   - `--dsw-alias-brand-primary` is monochrome ink (`#0f1115` / `#f9fafb`), whereas focus/accent blue is `--dsw-alias-state-business-primary`.
   - macOS traffic lights / collapsed host buttons expose `--dsh-frame-leading-clearance` (used by `.hd-top`).
   - Chromium disables `::-webkit-scrollbar` rules if `scrollbar-width` is set unconditionally, so `scrollbar-width` is gated inside `@supports not selector(::-webkit-scrollbar)`.
-- **xterm sizing**: `@xterm/addon-fit` computes height from `parentElement`'s border-box without subtracting its padding — keeping padding on `.hd-term-stage` rather than `.hd-term-host` prevents bottom-row clipping.
-- **Layout compatibility**: Shared `herdr-app` layout documents (`doc.get` / `doc.set` CAS) round-trip with upstream clients, so unknown fields and unknown Mod pane nodes should be preserved. Note that `tests/layout-chrome.test.ts` currently asserts parity between `src/layout/shipped.ts` and `src/assets/herdr/layouts/*.json`.
+- **xterm sizing & i18n checks**:
+  - `@xterm/addon-fit` computes height from `parentElement`'s border-box without subtracting its padding — keeping padding on `.hd-term-stage` rather than `.hd-term-host` prevents bottom-row clipping.
+  - `tests/i18n.test.ts` forbids hardcoded CJK strings outside `src/frontend/i18n.ts` and `src/frontend/model/labels.ts`.
+- **Layout compatibility**: Shared `herdr-app` layout documents (`doc.get` / `doc.set` CAS) round-trip with upstream clients, so unknown fields and unknown Mod pane nodes should be preserved. Note that `tests/layout-chrome.test.ts` asserts parity between `src/frontend/layout/shipped.ts` and `src/assets/herdr/layouts/*.json`.

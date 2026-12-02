@@ -11,7 +11,7 @@ import {
   resetShipped,
   updateChrome,
   type ChromeRegion,
-} from "../src/layout/index.ts";
+} from "../src/frontend/layout/index.ts";
 const flatten = (r: ChromeRegion | null): ChromeRegion[] =>
   r ? [r, ...r.children.flatMap(flatten)] : [];
 

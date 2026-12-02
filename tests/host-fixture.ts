@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { Writable, PassThrough } from "node:stream";
-import { HerdrHost, type HostOptions, type WireProcess, type Fields } from "../src/host/index.ts";
+import {
+  HerdrHost,
+  type HostOptions,
+  type WireProcess,
+  type Fields,
+} from "../src/backend/index.ts";
 export const hello = {
   generation: 1,
   version: "0.1.22",

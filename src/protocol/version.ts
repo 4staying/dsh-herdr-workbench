@@ -15,9 +15,9 @@ export function versionCompare(a: string, b: string): number {
     if (l[i] === r[i]) continue;
     if (l[i] === undefined) return -1;
     if (r[i] === undefined) return 1;
-    const a = /^\d+$/.test(l[i]),
-      b = /^\d+$/.test(r[i]);
-    return a && b ? +l[i] - +r[i] : a !== b ? (a ? -1 : 1) : l[i] < r[i] ? -1 : 1;
+    const aNum = /^\d+$/.test(l[i]),
+      bNum = /^\d+$/.test(r[i]);
+    return aNum && bNum ? +l[i] - +r[i] : aNum !== bNum ? (aNum ? -1 : 1) : l[i] < r[i] ? -1 : 1;
   }
   return 0;
 }

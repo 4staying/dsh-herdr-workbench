@@ -1,4 +1,4 @@
-import { Api } from "../api.ts";
+import type { WorkbenchClient } from "../../protocol/index.ts";
 import {
   LayoutStore,
   createScreen,
@@ -69,7 +69,7 @@ function save(key: string, value: unknown) {
   }
 }
 export class Workspace {
-  api: Api;
+  api: WorkbenchClient;
   machine = load("machine", "");
   machines: any[] = [];
   hello: any = null;
@@ -102,7 +102,7 @@ export class Workspace {
   busy = new Set<string>();
   private batchDepth = 0;
   private batchDirty = false;
-  constructor(api: Api) {
+  constructor(api: WorkbenchClient) {
     this.api = api;
   }
   subscribe = (f: () => void) => {
