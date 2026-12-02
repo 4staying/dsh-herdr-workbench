@@ -1256,13 +1256,29 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 }
 
 .hd-space-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
   height: 30px;
   padding: 0 8px;
   border-radius: 7px;
+  user-select: none;
   transition: background-color 100ms var(--ease);
+}
+.hd-machine[data-reorder-active="true"] .hd-space-row {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 100ms var(--ease);
+}
+.hd-space-row[data-reordering="true"] {
+  z-index: 6;
+  cursor: grabbing;
+  background: var(--bg-elevated) !important;
+  box-shadow:
+    0 2px 10px rgb(15 23 42 / 14%),
+    0 0 0 0.5px var(--border-strong);
+  transition: none !important;
 }
 .hd-space-row:hover {
   background: var(--bg-hover);
@@ -1358,7 +1374,23 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   border: 0;
   background: transparent;
   flex: none;
+  user-select: none;
   transition: background-color 120ms var(--ease);
+}
+.hd-tabs[data-reorder-active="true"] .hd-tab {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 120ms var(--ease);
+}
+.hd-tab[data-reordering="true"] {
+  z-index: 6;
+  cursor: grabbing;
+  transition: none !important;
+}
+:root[data-hd-reordering="true"],
+:root[data-hd-reordering="true"] * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 .hd-tab:hover {
   background: var(--bg-hover);
@@ -1490,6 +1522,7 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 }
 
 .hd-leaf {
+  position: relative;
   flex-direction: column;
   border: 0;
   border-radius: 0;
@@ -1498,12 +1531,35 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   min-height: 0;
   contain: layout style;
 }
-.hd-leaf.hd-drop-center,
-.hd-leaf.hd-drop-left,
-.hd-leaf.hd-drop-right,
-.hd-leaf.hd-drop-top,
-.hd-leaf.hd-drop-bottom {
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+.hd-leaf.hd-drop-center::after,
+.hd-leaf.hd-drop-left::after,
+.hd-leaf.hd-drop-right::after,
+.hd-leaf.hd-drop-top::after,
+.hd-leaf.hd-drop-bottom::after {
+  content: "";
+  position: absolute;
+  z-index: 8;
+  pointer-events: none;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1.5px solid var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+  transition: inset 110ms var(--ease);
+}
+.hd-leaf.hd-drop-center::after {
+  inset: 6px;
+}
+.hd-leaf.hd-drop-left::after {
+  inset: 6px 50% 6px 6px;
+}
+.hd-leaf.hd-drop-right::after {
+  inset: 6px 6px 6px 50%;
+}
+.hd-leaf.hd-drop-top::after {
+  inset: 6px 6px 50% 6px;
+}
+.hd-leaf.hd-drop-bottom::after {
+  inset: 50% 6px 6px 6px;
 }
 
 .hd-pane-head {
@@ -1516,9 +1572,17 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   border-bottom: 0.5px solid var(--border-subtle);
   background: var(--bg-card);
   color: var(--text-secondary);
+  user-select: none;
   contain: layout style;
   container-type: inline-size;
   container-name: pane-head;
+}
+.hd-pane-head[data-draggable="true"] {
+  cursor: grab;
+}
+.hd-pane-head[data-dragging="true"] {
+  cursor: grabbing;
+  opacity: 0.55;
 }
 .hd-split .hd-leaf:not([data-active="true"]) .hd-pane-head {
   background: var(--bg-sidebar);
@@ -1539,13 +1603,17 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 .hd-pane-head .hd-name {
   display: block;
   flex: 0 1 auto;
-  min-width: min(100%, 72px);
+  min-width: 0;
   max-width: 240px;
   height: 24px;
   line-height: 24px;
   padding: 0 4px;
   border: 0;
   border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
   font-size: 13px;
   font-weight: 500;
   color: var(--text);
@@ -1562,19 +1630,22 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 }
 
 .hd-grip {
-  width: 18px !important;
-  height: 22px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  border-radius: 4px !important;
-  cursor: grab !important;
-  color: var(--text-caption) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  cursor: grab;
+  color: var(--text-caption);
   opacity: 1;
   flex: none;
   transition: color 120ms var(--ease);
 }
 .hd-pane-head:hover .hd-grip {
-  color: var(--text-secondary) !important;
+  color: var(--text-secondary);
 }
 
 .hd-pane-tools {
@@ -1598,35 +1669,67 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   background: var(--bg-hover);
 }
 
-/* split divider (exact DSH dockkit 0.5px hairline) */
+/* split divider (hairline with generous hit target above leaf stacking contexts) */
 .hd-divider {
   position: relative;
+  z-index: 5;
   flex: none;
   width: 2px;
   background: var(--border);
   cursor: col-resize;
   touch-action: none;
+  user-select: none;
+}
+.hd-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1px;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color 120ms var(--ease);
 }
 .hd-divider::after {
   content: "";
   position: absolute;
-  inset: 0 -4px;
+  inset: 0 -5px;
   background: transparent;
-  transition: background-color 140ms var(--ease);
 }
 .hd-divider.hd-horizontal {
   width: 100%;
   height: 2px;
   cursor: row-resize;
 }
+.hd-divider.hd-horizontal::before {
+  inset: -1px 0;
+}
 .hd-divider.hd-horizontal::after {
-  inset: -4px 0;
+  inset: -5px 0;
 }
 .hd-divider:hover,
 .hd-divider:active,
-.hd-divider:focus-visible {
-  background: var(--text-caption);
+.hd-divider:focus-visible,
+.hd-divider[data-resizing="true"] {
+  background: var(--accent);
   outline: none;
+}
+.hd-divider:hover::before,
+.hd-divider:active::before,
+.hd-divider:focus-visible::before,
+.hd-divider[data-resizing="true"]::before {
+  background: var(--accent);
+}
+:root[data-hd-resizing="col"],
+:root[data-hd-resizing="col"] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+:root[data-hd-resizing="row"],
+:root[data-hd-resizing="row"] * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+:root[data-hd-resizing] .hd-term-host {
+  pointer-events: none;
 }
 
 /* ---------- terminal ---------- */
@@ -1655,7 +1758,9 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   overflow: hidden;
 }
 .hd-term-host {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   padding: 0;
@@ -3949,6 +4054,15 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 .hd-work .hd-tab[data-active="true"]:hover::before {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
+.hd-work .hd-tabs[data-reorder-active="true"] .hd-tab:not([data-reordering="true"]):hover::before {
+  background: transparent;
+}
+.hd-work .hd-tab[data-reordering="true"]::before {
+  background: var(--bg-elevated) !important;
+  box-shadow:
+    0 2px 10px rgb(15 23 42 / 14%),
+    0 0 0 0.5px var(--border-strong);
+}
 .hd-work .hd-tab[data-active="true"]::after {
   content: "";
   position: absolute;
@@ -4021,13 +4135,13 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   background: var(--bg-pane-hover);
 }
 .hd-work .hd-grip {
-  opacity: 0.28;
+  opacity: 0.45;
   transition:
     opacity 120ms var(--ease),
     color 120ms var(--ease);
 }
 .hd-work .hd-pane-head:hover .hd-grip {
-  opacity: 0.85;
+  opacity: 0.95;
 }
 .hd-work .hd-divider {
   width: 1px;
@@ -4039,7 +4153,8 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 }
 .hd-work .hd-divider:hover,
 .hd-work .hd-divider:active,
-.hd-work .hd-divider:focus-visible {
+.hd-work .hd-divider:focus-visible,
+.hd-work .hd-divider[data-resizing="true"] {
   background: var(--accent);
 }
 
@@ -4763,14 +4878,19 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] {
 }
 
 /* ---------- responsive pane headers (works for split panes & narrow windows) ---------- */
-@container pane-head (max-width: 460px) {
-  .hd-pane-meta,
-  .hd-grip {
+@container pane-head (max-width: 420px) {
+  .hd-pane-meta {
     display: none;
   }
 }
 
-@container pane-head (max-width: 360px) {
+@container pane-head (max-width: 260px) {
+  .hd-pane-icon {
+    display: none;
+  }
+}
+
+@container pane-head (max-width: 210px) {
   .hd-pane-split-btn {
     display: none !important;
   }

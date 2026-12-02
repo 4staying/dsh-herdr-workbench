@@ -52,6 +52,12 @@ import {
   type Toast,
 } from "../model/toast.ts";
 import { Workspace, where } from "../model/workspace.ts";
+import { clearActivePaneDrag, setActivePaneDrag } from "../model/pane-drag.ts";
+import {
+  applyOptimisticOrder,
+  computeReorderState,
+  type ReorderSlot,
+} from "../model/list-reorder.ts";
 import { WarmTabPool } from "../model/warm-pool.ts";
 import {
   AgentList,
@@ -1101,6 +1107,7 @@ export function Workbench({
 
   function makeLeaf(
     machine: string,
+    tabId: string,
     screen: ScreenState,
     tabActive: boolean,
     activePaneId: string | undefined,
@@ -1114,24 +1121,47 @@ export function Workbench({
       const cwd = address ? w.cwd(address) : undefined;
       const status = address ? termIndex.statusByAddress.get(address) : undefined;
       const isZoomed = tabZoomId === n.id;
+      const canDrag = !tabZoomId && n.movable !== false;
       const paneViewer = viewerKey(n.id, machine);
       return (
         <>
           <header
             className="hd-pane-head"
+            data-draggable={canDrag ? "true" : undefined}
+            draggable={canDrag}
+            onPointerDown={(e) => {
+              const targetEl = e.target instanceof HTMLElement ? e.target : null;
+              if (targetEl?.closest(".hd-pane-tools")) e.currentTarget.dataset.blockDrag = "1";
+              else delete e.currentTarget.dataset.blockDrag;
+            }}
+            onDragStart={(e) => {
+              if (!canDrag || e.currentTarget.dataset.blockDrag === "1") {
+                delete e.currentTarget.dataset.blockDrag;
+                e.preventDefault();
+                return;
+              }
+              const payload = { paneId: n.id, tabId, machine };
+              setActivePaneDrag(payload);
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("herdr/pane", n.id);
+              e.dataTransfer.setData("application/x-herdr-pane", JSON.stringify(payload));
+              e.currentTarget.dataset.dragging = "true";
+            }}
+            onDragEnd={(e) => {
+              delete e.currentTarget.dataset.blockDrag;
+              delete e.currentTarget.dataset.dragging;
+              clearActivePaneDrag();
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
               popup("menu", { address, viewer: paneViewer, pane: n.id, machine });
             }}
           >
-            <button
-              className="hd-grip"
-              title={t("dragToSwapOrSplit")}
-              draggable={!tabZoomId && n.movable !== false}
-              onDragStart={(e) => e.dataTransfer.setData("herdr/pane", n.id)}
-            >
-              <IconGrip size={13} />
-            </button>
+            {canDrag && (
+              <span className="hd-grip" title={t("dragToSwapOrSplit")} aria-hidden="true">
+                <IconGrip size={13} />
+              </span>
+            )}
             <span className="hd-pane-icon" aria-hidden="true">
               {address ? <IconTerminal size={13} /> : <IconLayers size={13} />}
             </span>
@@ -1401,6 +1431,7 @@ export function Workbench({
             shown={entry.screen.shown}
             renderLeaf={makeLeaf(
               entry.machine,
+              entry.tab.id,
               entry.screen,
               entry.active,
               entry.activePane,
@@ -1461,10 +1492,24 @@ export function Workbench({
             {allMachines.map((machine) => {
               const info = machine ? machineList.byName.get(machine) : undefined;
               const state = machine ? info?.state : online ? "connected" : "offline";
-              const machineSpaces = w.doc(machine).spaces;
+              const machineDoc = w.doc(machine);
+              const spaceScopeKey = `space:${machine}`;
+              const rawSpaces = machineDoc.spaces.map((sp, i) => ({ sp, index: i }));
+              const displaySpaces =
+                optimisticOrder?.kind === "space" &&
+                optimisticOrder.scopeKey === spaceScopeKey &&
+                optimisticOrder.baseDoc === machineDoc
+                  ? applyOptimisticOrder(rawSpaces, (row) => row.sp.id, optimisticOrder.ids)
+                  : rawSpaces;
+              const isSpaceReordering =
+                reorderDrag?.kind === "space" && reorderDrag.scopeKey === spaceScopeKey;
               const isFolded = foldedMachines.has(machine);
               return (
-                <div key={machine} className="hd-machine">
+                <div
+                  key={machine}
+                  className="hd-machine"
+                  data-reorder-active={isSpaceReordering ? "true" : undefined}
+                >
                   {(multiMachine || info) && (
                     <button
                       className="hd-machine-name"
@@ -1489,8 +1534,8 @@ export function Workbench({
                       {machine && info?.state !== "connected" && (
                         <small>{machineStateLabel(t, info?.state)}</small>
                       )}
-                      {isFolded && machineSpaces.length > 0 && (
-                        <small className="hd-section-count">{machineSpaces.length}</small>
+                      {isFolded && rawSpaces.length > 0 && (
+                        <small className="hd-section-count">{rawSpaces.length}</small>
                       )}
                       {machine && info?.keeps_running_after_logout === false && (
                         <span
@@ -1504,38 +1549,32 @@ export function Workbench({
                     </button>
                   )}
                   {!isFolded &&
-                    machineSpaces.map((sp, i) => {
+                    displaySpaces.map(({ sp, index: realIndex }) => {
                       const name = spaceName(sp, machine);
                       const active = m === machine && s?.id === sp.id;
                       const status = spaceStatus(machine, sp.id);
+                      const isDraggingSelf = isSpaceReordering && reorderDrag?.dragId === sp.id;
                       return (
                         <div
                           key={sp.id}
                           className="hd-space-row"
                           data-active={active ? "true" : undefined}
-                          draggable
-                          onDragStart={(e) =>
-                            e.dataTransfer.setData(
-                              "herdr/space",
-                              JSON.stringify({ machine, id: sp.id }),
-                            )
-                          }
-                          onDragOver={(e) => {
-                            if (e.dataTransfer.types.includes("herdr/space")) e.preventDefault();
-                          }}
-                          onDrop={(e) => {
-                            const data = e.dataTransfer.getData("herdr/space");
-                            if (!data) return;
-                            let x: { machine?: string; id?: string };
-                            try {
-                              x = JSON.parse(data);
-                            } catch {
-                              return;
-                            }
-                            if (machine === x.machine && x.id)
-                              void w
-                                .commit({ type: "space.move", id: x.id, index: i + 1 }, machine)
-                                .catch((e) => w.report(e));
+                          data-reorder-id={sp.id}
+                          data-reorder-index={realIndex}
+                          data-reordering={isDraggingSelf ? "true" : undefined}
+                          onPointerDown={(e) => {
+                            if (displaySpaces.length <= 1) return;
+                            startListReorder({
+                              event: e,
+                              kind: "space",
+                              axis: "y",
+                              scopeKey: spaceScopeKey,
+                              machine,
+                              dragId: sp.id,
+                              itemSelector: ":scope > .hd-space-row[data-reorder-id]",
+                              onCommit: (id, idx) =>
+                                w.commit({ type: "space.move", id, index: idx }, machine),
+                            });
                           }}
                         >
                           <span className="hd-space-icon" aria-hidden="true">
@@ -1605,6 +1644,220 @@ export function Workbench({
     }
     return String(index + 1);
   };
+  const [reorderDrag, setReorderDrag] = React.useState<{
+    kind: "tab" | "space";
+    scopeKey: string;
+    dragId: string;
+  } | null>(null);
+  const [optimisticOrder, setOptimisticOrder] = React.useState<{
+    kind: "tab" | "space";
+    scopeKey: string;
+    machine: string;
+    baseDoc: unknown;
+    ids: string[];
+    token: number;
+  } | null>(null);
+  const reorderTokenRef = React.useRef(0);
+  const reorderCleanupRef = React.useRef<(() => void) | null>(null);
+  React.useEffect(() => {
+    return () => {
+      reorderCleanupRef.current?.();
+      reorderCleanupRef.current = null;
+    };
+  }, []);
+
+  function startListReorder(opts: {
+    event: React.PointerEvent<HTMLElement>;
+    kind: "tab" | "space";
+    axis: "x" | "y";
+    scopeKey: string;
+    machine: string;
+    dragId: string;
+    itemSelector: string;
+    onCommit: (dragId: string, oneBasedIndex: number) => Promise<unknown>;
+  }) {
+    const { event, kind, axis, scopeKey, machine, dragId, itemSelector, onCommit } = opts;
+    if (event.button !== 0 || event.pointerType === "touch") return;
+    // Wait for an in-flight reorder commit in the same list so real indices stay authoritative.
+    if (optimisticOrder?.kind === kind && optimisticOrder.scopeKey === scopeKey) return;
+    const itemEl = event.currentTarget;
+    const containerEl = itemEl.parentElement;
+    if (!containerEl) return;
+
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const baseDoc = w.doc(machine);
+    let started = false;
+    let settled = false;
+    let latestDelta = 0;
+    let frame = 0;
+    let slots: ReorderSlot[] = [];
+    let elements = new Map<string, HTMLElement>();
+    let fromIndex = -1;
+
+    const clearTransforms = () => {
+      for (const el of elements.values()) el.style.transform = "";
+    };
+
+    const setGlobalLock = (on: boolean) => {
+      if (typeof document === "undefined") return;
+      if (on) document.documentElement.dataset.hdReordering = "true";
+      else delete document.documentElement.dataset.hdReordering;
+    };
+
+    const applyFrame = () => {
+      frame = 0;
+      if (!started || fromIndex < 0) return;
+      const res = computeReorderState(slots, fromIndex, latestDelta);
+      for (const [id, el] of elements) {
+        const shift = res.shifts.get(id) ?? 0;
+        el.style.transform = shift
+          ? axis === "x"
+            ? `translate3d(${shift}px, 0, 0)`
+            : `translate3d(0, ${shift}px, 0)`
+          : "";
+      }
+    };
+
+    const suppressNextClick = () => {
+      const stopClick = (ev: MouseEvent) => {
+        clearTimeout(timer);
+        ev.preventDefault();
+        ev.stopPropagation();
+      };
+      const timer = setTimeout(() => window.removeEventListener("click", stopClick, true), 60);
+      window.addEventListener("click", stopClick, { capture: true, once: true });
+    };
+
+    const cleanup = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      try {
+        if (itemEl.hasPointerCapture(pointerId)) itemEl.releasePointerCapture(pointerId);
+      } catch {}
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
+      window.removeEventListener("keydown", onKeyDown, true);
+      itemEl.removeEventListener("lostpointercapture", onLostCapture);
+      if (started) {
+        clearTransforms();
+        setGlobalLock(false);
+        setReorderDrag(null);
+      }
+      if (reorderCleanupRef.current === cleanup) reorderCleanupRef.current = null;
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        onCancel();
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!started) {
+        if (Math.hypot(dx, dy) < 5) return;
+        const nodes = Array.from(containerEl.querySelectorAll<HTMLElement>(itemSelector));
+        const measured: ReorderSlot[] = [];
+        const map = new Map<string, HTMLElement>();
+        for (const node of nodes) {
+          const id = node.dataset.reorderId;
+          const realIndex = Number(node.dataset.reorderIndex);
+          if (!id || !Number.isInteger(realIndex)) continue;
+          const rect = node.getBoundingClientRect();
+          measured.push({
+            id,
+            realIndex,
+            start: axis === "x" ? rect.left : rect.top,
+            end: axis === "x" ? rect.right : rect.bottom,
+          });
+          map.set(id, node);
+        }
+        const idx = measured.findIndex((slot) => slot.id === dragId);
+        if (measured.length <= 1 || idx < 0) {
+          settled = true;
+          cleanup();
+          return;
+        }
+        slots = measured;
+        elements = map;
+        fromIndex = idx;
+        started = true;
+        try {
+          itemEl.setPointerCapture(pointerId);
+        } catch {}
+        itemEl.addEventListener("lostpointercapture", onLostCapture);
+        window.addEventListener("blur", onCancel);
+        window.addEventListener("keydown", onKeyDown, true);
+        setGlobalLock(true);
+        setReorderDrag({ kind, scopeKey, dragId });
+        latestDelta = axis === "x" ? dx : dy;
+        applyFrame();
+        return;
+      }
+      latestDelta = axis === "x" ? dx : dy;
+      if (!frame) frame = requestAnimationFrame(applyFrame);
+    };
+
+    const commitDrop = (finalDelta: number) => {
+      const wasStarted = started;
+      const res =
+        wasStarted && fromIndex >= 0 ? computeReorderState(slots, fromIndex, finalDelta) : null;
+      cleanup();
+      if (!wasStarted) return;
+      suppressNextClick();
+      if (!res || !res.moved) return;
+      const nextIds = slots.map((slot) => slot.id);
+      const [movedId] = nextIds.splice(res.fromIndex, 1);
+      nextIds.splice(res.toIndex, 0, movedId!);
+      const token = ++reorderTokenRef.current;
+      setOptimisticOrder({
+        kind,
+        scopeKey,
+        machine,
+        baseDoc,
+        ids: nextIds,
+        token,
+      });
+      void onCommit(dragId, res.targetOneBasedIndex)
+        .catch((err) => w.report(err))
+        .finally(() => {
+          setOptimisticOrder((cur) => (cur?.token === token ? null : cur));
+        });
+    };
+
+    const onCancel = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+    };
+
+    const onLostCapture = () => {
+      if (settled) return;
+      settled = true;
+      commitDrop(latestDelta);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (settled) return;
+      settled = true;
+      commitDrop(axis === "x" ? ev.clientX - startX : ev.clientY - startY);
+    };
+
+    reorderCleanupRef.current?.();
+    reorderCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  }
+
   const spaceStatus = (machine: string, id: string): string | null =>
     termIndex.spaceBest.get(qualify(id, machine)) ?? null;
 
@@ -1618,24 +1871,47 @@ export function Workbench({
         else visibleTabs.push({ tab: item, index: i });
       }
     }
+    const tabScopeKey = `tab:${m}:${s?.id ?? ""}`;
+    const currentDoc = w.doc(m);
+    const displayTabs =
+      optimisticOrder?.kind === "tab" &&
+      optimisticOrder.scopeKey === tabScopeKey &&
+      optimisticOrder.baseDoc === currentDoc
+        ? applyOptimisticOrder(visibleTabs, (row) => row.tab.id, optimisticOrder.ids)
+        : visibleTabs;
+    const isTabReordering = reorderDrag?.kind === "tab" && reorderDrag.scopeKey === tabScopeKey;
     return (
-      <nav className="hd-tabs" aria-label={t("tabsAria")}>
-        {visibleTabs.map(({ tab: x, index }) => {
+      <nav
+        className="hd-tabs"
+        aria-label={t("tabsAria")}
+        data-reorder-active={isTabReordering ? "true" : undefined}
+      >
+        {displayTabs.map(({ tab: x, index }) => {
           const active = x.id === tab?.id;
           const status = tabStatus(x.id);
+          const isDraggingSelf = isTabReordering && reorderDrag?.dragId === x.id;
           return (
             <div
               key={x.id}
               className="hd-tab"
               data-active={active ? "true" : undefined}
-              draggable
-              onDragStart={(e) => e.dataTransfer.setData("herdr/tab", x.id)}
-              onDragOver={(e) => {
-                if (e.dataTransfer.types.includes("herdr/tab")) e.preventDefault();
-              }}
-              onDrop={(e) => {
-                const id = e.dataTransfer.getData("herdr/tab");
-                if (id) fire("tab.move", { id, index: index + 1 });
+              data-reorder-id={x.id}
+              data-reorder-index={index}
+              data-reordering={isDraggingSelf ? "true" : undefined}
+              onPointerDown={(e) => {
+                if (displayTabs.length <= 1) return;
+                const targetEl = e.target instanceof HTMLElement ? e.target : null;
+                if (targetEl?.closest(".hd-tab-close")) return;
+                startListReorder({
+                  event: e,
+                  kind: "tab",
+                  axis: "x",
+                  scopeKey: tabScopeKey,
+                  machine: m,
+                  dragId: x.id,
+                  itemSelector: ":scope > .hd-tab[data-reorder-id]",
+                  onCommit: (id, idx) => w.commit({ type: "tab.move", id, index: idx }, m),
+                });
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
