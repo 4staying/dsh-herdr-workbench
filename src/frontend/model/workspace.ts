@@ -507,6 +507,7 @@ export class Workspace {
         try {
           for await (const frame of stream) {
             sig.throwIfAborted();
+            const wasOffline = !everOnline;
             this.raw = frame.terminals;
             this.phase = "online";
             this.watching = true;
@@ -519,6 +520,13 @@ export class Workspace {
                 .join("\n");
             if (frame.docs) {
               if (frame.machines || (!this.machinesLoaded && !this.machinesPending)) {
+                // If layout was already hydrated from a warm panel snapshot, notify online
+                // right away so the active TerminalPane can start `attach` in parallel with
+                // the background `doc.get` refresh instead of waiting an extra round-trip.
+                if (wasOffline && this.docs.has(this.machine)) {
+                  this.derive();
+                  this.changed();
+                }
                 // Progressive boot: render the local/active workspace immediately without
                 // blocking behind `hc machine ls` CLI or remote SSH `doc.get` round-trips.
                 this.scheduleMachinesRefresh(sig, gen);

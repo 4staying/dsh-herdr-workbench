@@ -1502,10 +1502,20 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   position: relative;
 }
 .hd-tab-layer {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex: 1;
   min-width: 0;
   min-height: 0;
+  z-index: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.hd-tab-layer-active {
+  z-index: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 .hd-tab-layer[hidden] {
   display: none !important;
@@ -1777,6 +1787,7 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   filter: blur(6px);
   opacity: 0.32;
   transform: scale(1.006);
+  will-change: filter, opacity, transform;
 }
 .hd-term[data-phase="connecting"] .hd-term-host .xterm-cursor-layer,
 .hd-term[data-phase="connecting"] .hd-term-host .xterm-cursor {
@@ -1799,6 +1810,8 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
   backdrop-filter: blur(10px) saturate(1.15);
   -webkit-backdrop-filter: blur(10px) saturate(1.15);
   opacity: 1;
+  transform: translateZ(0);
+  will-change: opacity, backdrop-filter;
   transition:
     opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
     backdrop-filter 240ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -4875,16 +4888,25 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] {
   backdrop-filter: blur(20px) saturate(1.45);
   -webkit-backdrop-filter: blur(20px) saturate(1.45);
   box-shadow: var(--hd-dock-shadow);
-  opacity: 0.8;
+  opacity: 0.84;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   transition:
     top 220ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 150ms var(--ease),
-    transform 120ms var(--ease),
+    transform 110ms var(--ease),
     box-shadow 150ms var(--ease),
     border-color 150ms var(--ease);
+}
+/* Expanded invisible touch hit area so edge taps register reliably on the first tap */
+.hd-work .hd-mfloat-fab::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+.hd-work .hd-mfloat-fab:active:not([data-dragging="true"]) {
+  transform: scale(0.94);
 }
 .hd-work .hd-mfloat-fab:hover,
 .hd-work .hd-mfloat-fab:active,

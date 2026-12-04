@@ -271,6 +271,44 @@ test("HiddenWriteCoalescer recovers from a delivery error without poisoning subs
   coalescer.dispose();
 });
 
+test("HiddenWriteCoalescer pipelines foreground bursts into a single packed write while enforcing backpressure", async () => {
+  const delivered: string[] = [];
+  const gates: Array<() => void> = [];
+  const coalescer = new HiddenWriteCoalescer(
+    async (bytes) => {
+      await new Promise<void>((resolve) => {
+        gates.push(() => {
+          delivered.push(Buffer.from(bytes).toString());
+          resolve();
+        });
+      });
+    },
+    { delayMs: 25, maxBufferedBytes: 4096, pipelineForeground: true },
+  );
+
+  // First chunk starts immediately without blocking the stream reader (under maxBufferedBytes).
+  await coalescer.push(Buffer.from("chunk-1|"), false);
+  assert.equal(gates.length, 1);
+
+  // Chunks arriving while xterm is busy rendering chunk-1 are coalesced without stalling the reader.
+  await coalescer.push(Buffer.from("chunk-2|"), false);
+  await coalescer.push(Buffer.from("chunk-3|"), false);
+  await coalescer.push(Buffer.from("chunk-4"), false);
+  assert.equal(gates.length, 1);
+  assert.equal(coalescer.hasPending, true);
+
+  // Finishing chunk-1 automatically drains chunks 2..4 in ONE packed delivery.
+  gates.shift()!();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(gates.length, 1);
+  gates.shift()!();
+  await coalescer.flush();
+
+  assert.deepEqual(delivered, ["chunk-1|", "chunk-2|chunk-3|chunk-4"]);
+  assert.equal(coalescer.isBusy, false);
+  coalescer.dispose();
+});
+
 test("Wire Inbox coalesces queued burst frames while preserving order, credits, and close boundary", async (t) => {
   const { host, peers } = fixture((r, p) => {
     if (r.method === "terminal.attach") p.reply(r.id, { channel: 7, terminal: { address: "t1" } });

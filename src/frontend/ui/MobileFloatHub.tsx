@@ -84,7 +84,7 @@ export interface MobileFloatHubProps {
 const FAB_STORAGE_KEY = "herdr.mobileFabPos";
 const FAB_HEIGHT = 36;
 const FAB_TOP_MARGIN = 10;
-const DRAG_THRESHOLD_PX = 8;
+const DRAG_THRESHOLD_PX = 16;
 
 function loadFabPos(): MobileFabPos {
   try {
@@ -138,6 +138,7 @@ export const MobileFloatHub = React.memo(function MobileFloatHub({
   const [fabPos, setFabPos] = React.useState<MobileFabPos>(loadFabPos);
   const [dragVisual, setDragVisual] = React.useState<{ x: number; y: number } | null>(null);
   const fabRef = React.useRef<HTMLButtonElement>(null);
+  const suppressClickUntilRef = React.useRef(0);
   const dragRef = React.useRef<{
     pointerId: number;
     startX: number;
@@ -174,14 +175,13 @@ export const MobileFloatHub = React.memo(function MobileFloatHub({
 
   const onFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    // Keep xterm focus steady so the soft keyboard doesn't jump while dragging.
-    e.preventDefault();
     const container = containerRef.current;
     const fab = fabRef.current;
     if (!container || !fab) return;
     const containerRect = container.getBoundingClientRect();
     const fabRect = fab.getBoundingClientRect();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    // Do NOT call preventDefault() or setPointerCapture() yet: let normal taps
+    // complete via the browser's native click recognizer on the very first tap.
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -202,8 +202,11 @@ export const MobileFloatHub = React.memo(function MobileFloatHub({
     if (!state || state.pointerId !== e.pointerId) return;
     const dx = e.clientX - state.startX;
     const dy = e.clientY - state.startY;
-    if (!state.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
-    state.moved = true;
+    if (!state.moved) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      state.moved = true;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
     const trackHeight = Math.min(state.containerRect.height, effectiveHeight);
     const maxX = Math.max(8, state.containerRect.width - state.fabWidth - 8);
     const maxY = Math.max(FAB_TOP_MARGIN, trackHeight - state.fabHeight - bottomMargin);
@@ -219,6 +222,7 @@ export const MobileFloatHub = React.memo(function MobileFloatHub({
     if (!state || state.pointerId !== e.pointerId) return;
     dragRef.current = null;
     if (state.moved) {
+      suppressClickUntilRef.current = Date.now() + 120;
       setDragVisual(null);
       if (!cancelled) {
         const trackHeight = Math.min(state.containerRect.height, effectiveHeight);
@@ -234,11 +238,12 @@ export const MobileFloatHub = React.memo(function MobileFloatHub({
         setFabPos(snapped);
         saveFabPos(snapped);
       }
-      return;
     }
-    if (!cancelled) {
-      onOpenChange(!open);
-    }
+  };
+
+  const onFabClick = () => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    onOpenChange(!open);
   };
 
   const fabStyle: React.CSSProperties = dragVisual
@@ -277,10 +282,7 @@ export const MobileFloatHub = React.memo(function MobileFloatHub({
         onPointerUp={(e) => finishFabPointer(e, false)}
         onPointerCancel={(e) => finishFabPointer(e, true)}
         onLostPointerCapture={(e) => finishFabPointer(e, true)}
-        onClick={(e) => {
-          // Keyboard accessibility fallback (Enter/Space on focused button).
-          if (e.detail === 0) onOpenChange(!open);
-        }}
+        onClick={onFabClick}
       >
         {open ? <IconClose size={15} /> : <IconLayers size={15} />}
         {!open && tabs.length > 1 && (

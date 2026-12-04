@@ -377,7 +377,7 @@ function TerminalView(props: TerminalPaneProps) {
     view(): void;
     applyTheme(): void;
     restoreScroll(): void;
-    flushHidden(): Promise<void>;
+    flushHidden(): Promise<void> | null;
     appliedSettingsKey: string;
     appliedTheme: WorkbenchTheme | undefined;
   } | null>(null);
@@ -499,7 +499,7 @@ function TerminalView(props: TerminalPaneProps) {
     let lastMeasuredW = 0,
       lastMeasuredH = 0;
     function measure(force = false) {
-      if (dom.signal.aborted) return;
+      if (dom.signal.aborted || (!force && latest.current.visible === false)) return;
       const w = el!.clientWidth,
         h = el!.clientHeight;
       if (w < 48 || h < 24) {
@@ -704,7 +704,13 @@ function TerminalView(props: TerminalPaneProps) {
       }
     };
     const captureScroll = () => {
-      if (dom.signal.aborted || el!.clientWidth <= 0 || el!.clientHeight <= 0) return;
+      if (
+        dom.signal.aborted ||
+        latest.current.visible === false ||
+        el!.clientWidth <= 0 ||
+        el!.clientHeight <= 0
+      )
+        return;
       const buf = term.buffer.active;
       if (buf.type !== "normal") {
         syncScrolledUp();
@@ -716,15 +722,7 @@ function TerminalView(props: TerminalPaneProps) {
     };
     const restoreScroll = () => {
       if (dom.signal.aborted) return;
-      const rect = el!.getBoundingClientRect();
-      if (
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.bottom > 0 &&
-        rect.right > 0 &&
-        rect.top < window.innerHeight &&
-        rect.left < window.innerWidth
-      ) {
+      if (latest.current.visible !== false && el!.clientWidth > 0 && el!.clientHeight > 0) {
         intersecting = true;
       }
       const buf = term.buffer.active;
@@ -750,8 +748,10 @@ function TerminalView(props: TerminalPaneProps) {
         pendingWrites.add(finish);
         term.write(bytes, finish);
       });
-    const coalescer = new HiddenWriteCoalescer((bytes) => graphics.write(bytes, write));
-    const flushHidden = () => coalescer.flush();
+    const coalescer = new HiddenWriteCoalescer((bytes) => graphics.write(bytes, write), {
+      pipelineForeground: true,
+    });
+    const flushHidden = () => (coalescer.isBusy ? coalescer.flush() : null);
     ref.current = {
       term,
       find: cb,
@@ -1439,9 +1439,11 @@ function TerminalView(props: TerminalPaneProps) {
       r.measure();
       const flushed = r.flushHidden();
       r.restoreScroll();
-      void flushed.then(() => {
-        if (latest.current.visible !== false) ref.current?.restoreScroll();
-      });
+      if (flushed) {
+        void flushed.then(() => {
+          if (latest.current.visible !== false) ref.current?.restoreScroll();
+        });
+      }
     }
     if (props.suppressAutoFocus) {
       if (!isVisible && document.activeElement === r.term.textarea) {

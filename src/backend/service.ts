@@ -199,9 +199,7 @@ export class HerdrBackend implements WorkbenchBackend {
       const output = (async function* (): AsyncGenerator<AttachOutputFrame> {
         try {
           yield { kind: "ready" };
-          for await (const item of link.output) {
-            yield item;
-          }
+          yield* link.output;
         } finally {
           link.detach();
         }

@@ -7,14 +7,26 @@
 export interface WriteCoalescerOptions {
   delayMs?: number;
   maxBufferedBytes?: number;
+  /**
+   * When true, visible foreground bursts arriving while xterm is actively
+   * rendering a previous write are coalesced into a single packed write and
+   * drained immediately when the in-flight write finishes, while applying
+   * backpressure once `inFlightBytes + bufferedBytes >= maxBufferedBytes`.
+   * Cuts multi-chunk cold-load replay latency dramatically without dropping
+   * FIFO order or Kitty escape boundaries.
+   */
+  pipelineForeground?: boolean;
 }
 
 export class HiddenWriteCoalescer {
   private readonly deliver: (bytes: Uint8Array) => Promise<void>;
   private readonly delayMs: number;
   private readonly maxBufferedBytes: number;
+  private readonly pipelineForeground: boolean;
   private chunks: Uint8Array[] = [];
   private bufferedBytes = 0;
+  private inFlightBytes = 0;
+  private drainForeground = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private chain: Promise<void> = Promise.resolve();
   private active = 0;
@@ -24,6 +36,7 @@ export class HiddenWriteCoalescer {
     this.deliver = deliver;
     this.delayMs = Math.max(16, options.delayMs ?? 180);
     this.maxBufferedBytes = Math.max(4096, options.maxBufferedBytes ?? 256 * 1024);
+    this.pipelineForeground = options.pipelineForeground === true;
   }
 
   get hasPending() {
@@ -36,11 +49,22 @@ export class HiddenWriteCoalescer {
 
   private enqueue(bytes: Uint8Array): Promise<void> {
     this.active++;
+    this.inFlightBytes += bytes.byteLength;
     const run = this.chain.then(async () => {
       try {
         if (!this.disposed) await this.deliver(bytes);
       } finally {
         this.active--;
+        this.inFlightBytes = Math.max(0, this.inFlightBytes - bytes.byteLength);
+        if (this.active === 0 && this.drainForeground && !this.disposed && this.chunks.length > 0) {
+          this.drainForeground = false;
+          if (this.timer !== undefined) {
+            clearTimeout(this.timer);
+            this.timer = undefined;
+          }
+          const packed = this.takePacked();
+          void this.enqueue(packed).catch(() => {});
+        }
       }
     });
     // Keep the internal FIFO chain healthy even if one delivery throws so
@@ -52,6 +76,28 @@ export class HiddenWriteCoalescer {
   push(bytes: Uint8Array, hidden: boolean): Promise<void> {
     if (this.disposed || !bytes.byteLength) return Promise.resolve();
     if (!hidden) {
+      if (this.pipelineForeground) {
+        if (this.timer !== undefined) {
+          clearTimeout(this.timer);
+          this.timer = undefined;
+        }
+        if (this.active > 0) {
+          this.chunks.push(bytes);
+          this.bufferedBytes += bytes.byteLength;
+          this.drainForeground = true;
+          return this.inFlightBytes + this.bufferedBytes >= this.maxBufferedBytes
+            ? this.chain
+            : Promise.resolve();
+        }
+        let payload = bytes;
+        if (this.chunks.length > 0) {
+          this.chunks.push(bytes);
+          this.bufferedBytes += bytes.byteLength;
+          payload = this.takePacked();
+        }
+        const run = this.enqueue(payload);
+        return this.inFlightBytes >= this.maxBufferedBytes ? run : Promise.resolve();
+      }
       if (this.chunks.length > 0) {
         this.chunks.push(bytes);
         this.bufferedBytes += bytes.byteLength;
@@ -76,6 +122,7 @@ export class HiddenWriteCoalescer {
   }
 
   flush(): Promise<void> {
+    this.drainForeground = false;
     if (this.timer !== undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;
@@ -87,6 +134,8 @@ export class HiddenWriteCoalescer {
 
   dispose() {
     this.disposed = true;
+    this.drainForeground = false;
+    this.inFlightBytes = 0;
     if (this.timer !== undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;

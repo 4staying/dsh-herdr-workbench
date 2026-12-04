@@ -361,7 +361,7 @@ const TabLayer = React.memo(
         className={active ? "hd-tab-layer hd-tab-layer-active" : "hd-tab-layer"}
         data-active-tab={active ? "true" : undefined}
         data-single-pane={singlePane ? "true" : undefined}
-        hidden={!active}
+        aria-hidden={!active || undefined}
       >
         <NodeView
           node={tab.root}
@@ -2367,14 +2367,19 @@ export function Workbench({
     setStickyMods((prev) => consumeOneShotModifiers(prev));
   }, [activeTerminalAddr]);
 
-  // Keep the active tab scrolled into view when switching tabs in a narrow strip.
+  // Keep the active tab scrolled into view only when the tab strip is visible and clipped.
   React.useEffect(() => {
-    if (!tab?.id || !root.current) return;
-    const activeTabEl = root.current.querySelector<HTMLElement>(
-      '.hd-tabs .hd-tab[data-active="true"]',
-    );
-    activeTabEl?.scrollIntoView?.({ inline: "nearest", block: "nearest", behavior: "smooth" });
-  }, [tab?.id]);
+    if (mobileFloatingActive || !tab?.id || !root.current) return;
+    const nav = root.current.querySelector<HTMLElement>(".hd-tabs");
+    if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return;
+    const activeTabEl = nav.querySelector<HTMLElement>('.hd-tab[data-active="true"]');
+    if (!activeTabEl) return;
+    const navRect = nav.getBoundingClientRect();
+    const tabRect = activeTabEl.getBoundingClientRect();
+    if (tabRect.left < navRect.left || tabRect.right > navRect.right) {
+      activeTabEl.scrollIntoView?.({ inline: "nearest", block: "nearest", behavior: "smooth" });
+    }
+  }, [tab?.id, mobileFloatingActive]);
 
   const activeDispatchRef = React.useRef<() => TerminalDispatch | undefined>(() => undefined);
   activeDispatchRef.current = () => {
