@@ -85,3 +85,44 @@ test("runtime code never embeds credentials, development paths, or test hooks", 
     assert.ok(!/HERDR_DSH_TOKEN\s*[:=]\s*['"][^'"]+['"]/.test(source), `${file} embeds a token`);
   }
 });
+
+test("host bundle imports cleanly without DSH_INSTALL_DIR using structural Cordis/Typert fallback", async () => {
+  const mod = await import(new URL("../bundle/dist/index.js", import.meta.url).href);
+  assert.equal(typeof mod.default, "function");
+  assert.equal(typeof mod.bridge, "function");
+  const provided = new Map<string, unknown>();
+  const effects: (() => void)[] = [];
+  const rootProps: Record<string, unknown> = {};
+  const ctx: any = {
+    reflect: {
+      provide(key: string, value: unknown) {
+        provided.set(key, value);
+      },
+    },
+    root: {
+      reflect: { props: rootProps },
+      accessor(key: string, desc: unknown) {
+        rootProps[key] = desc;
+      },
+    },
+    effect(fn: () => () => void) {
+      effects.push(fn());
+    },
+  };
+  const service = new mod.default(ctx, { hcPath: "/fixture/no-hc" });
+  assert.equal(provided.get("herdrWorkbench"), service);
+  assert.deepEqual(service.typertRemote, {
+    service,
+    serviceKey: "herdrWorkbench",
+    namespace: "herdrWorkbench",
+  });
+  const proto = Object.getPrototypeOf(service);
+  const desc = Object.getOwnPropertyDescriptor(
+    proto,
+    "@deepseek-ai/dsh-typert-protocol/remote-methods",
+  )?.value;
+  assert.equal(desc?.version, 1);
+  assert.ok(desc.methods.some((m: any) => m.method === "screens" && !m.mode));
+  assert.ok(desc.methods.some((m: any) => m.method === "attach" && m.mode === "stream"));
+  for (const dispose of effects) dispose();
+});

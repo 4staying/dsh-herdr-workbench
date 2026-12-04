@@ -6,25 +6,144 @@ import { HerdrBackend, type HerdrHost, type ScreenBus } from "../backend/index.t
 import type { CallContext, MethodInput, UnaryMethod } from "../protocol/index.ts";
 import { ns } from "./typert.ts";
 
-// Reuse the running DSH Host's Service/decorator implementation (including Desktop ASAR).
-function resolveProtocol() {
+const TYPERT_PROTOCOL_PKG = "@deepseek-ai/dsh-typert-protocol";
+const REMOTE_METHOD_DESCRIPTOR = "@deepseek-ai/dsh-typert-protocol/remote-methods";
+
+interface TypertRuntime {
+  TypertRemoteService: any;
+  Remote: any;
+  RemoteError: any;
+}
+
+function markRemoteMethod(prototype: object, method: string, mode?: "stream") {
+  const existing = Object.getOwnPropertyDescriptor(prototype, REMOTE_METHOD_DESCRIPTOR)?.value as
+    { version: number; methods: readonly { method: string; mode?: "stream" }[] } | undefined;
+  if (existing?.methods.some((m) => m.method === method)) return;
+  const marker = Object.freeze({
+    method,
+    ...(mode === undefined ? {} : { mode }),
+    invocation: Object.freeze({ kind: "direct" as const }),
+  });
+  Object.defineProperty(prototype, REMOTE_METHOD_DESCRIPTOR, {
+    configurable: true,
+    value: Object.freeze({
+      version: 1,
+      methods: Object.freeze([...(existing?.methods ?? []), marker]),
+    }),
+  });
+}
+
+export function createFallbackTypertRuntime(): TypertRuntime {
+  const kTracker = Symbol.for("cordis.tracker");
+  const kFilter = Symbol.for("cordis.filter");
+  const kIsolate = Symbol.for("cordis.isolate");
+  const kExtend = Symbol.for("cordis.extend");
+  const kCheck = Symbol.for("cordis.check");
+
+  class FallbackRemoteError extends Error {
+    readonly code: string;
+    readonly details: unknown;
+    readonly isDSHRemoteError = true;
+    constructor(code: string, message: string, details?: unknown, options?: ErrorOptions) {
+      super(message, options);
+      this.code = code;
+      this.details = details;
+      this.name = "RemoteError";
+    }
+  }
+
+  class FallbackTypertRemoteService {
+    ctx: any;
+    name: string;
+    readonly typertRemote: Readonly<{ service: any; serviceKey: string; namespace: string }>;
+    constructor(ctx: any, serviceKey: string, options: { namespace?: string } = {}) {
+      this.ctx = ctx;
+      this.name = serviceKey;
+      Object.defineProperty(this, kTracker, {
+        value: { associate: serviceKey, property: "ctx" },
+      });
+      ctx.reflect.provide(serviceKey, this, (this as any)[kCheck]);
+      if (ctx.root?.reflect?.props && !Object.hasOwn(ctx.root.reflect.props, "invocation")) {
+        ctx.root.accessor("invocation", { get: () => undefined });
+      }
+      this.typertRemote = Object.freeze({
+        service: this,
+        serviceKey,
+        namespace: options.namespace ?? serviceKey,
+      });
+    }
+    [kFilter](ctx: any) {
+      return ctx[kIsolate][this.name] === this.ctx[kIsolate][this.name];
+    }
+    [kExtend](props: Record<string, unknown>) {
+      return Object.assign(Object.create(this), props);
+    }
+  }
+
+  function FallbackRemote(
+    methodOrOptions: unknown,
+    context?: { name: string | symbol; addInitializer(fn: (this: any) => void): void },
+  ): any {
+    if (typeof methodOrOptions === "object" && methodOrOptions !== null && context === undefined) {
+      const mode = (methodOrOptions as { mode?: "stream" }).mode;
+      return (
+        _method: unknown,
+        ctx: { name: string | symbol; addInitializer(fn: (this: any) => void): void },
+      ) => {
+        const name = String(ctx.name);
+        ctx.addInitializer(function (this: any) {
+          markRemoteMethod(Object.getPrototypeOf(this), name, mode);
+        });
+      };
+    }
+    if (context) {
+      const name = String(context.name);
+      context.addInitializer(function (this: any) {
+        markRemoteMethod(Object.getPrototypeOf(this), name);
+      });
+    }
+  }
+
+  return {
+    TypertRemoteService: FallbackTypertRemoteService,
+    Remote: FallbackRemote,
+    RemoteError: FallbackRemoteError,
+  };
+}
+
+// Reuse the running DSH Host's Service/decorator implementation across all layouts:
+// 1. Native ESM import (routed by DSH's ProfileRuntimeResolution hook in Desktop/CLI),
+// 2. Anchor-based CJS resolution (Desktop ASAR / unpacked / DSH_INSTALL_DIR),
+// 3. Structural zero-import Cordis + Typert fallback.
+async function loadTypertRuntime(): Promise<TypertRuntime> {
+  try {
+    const mod = await import(TYPERT_PROTOCOL_PKG);
+    if (mod?.TypertRemoteService && mod?.Remote && mod?.RemoteError) return mod;
+  } catch {}
+  const resourcesPath = (process as { resourcesPath?: string }).resourcesPath;
   const anchors = [
     import.meta.url,
     ...(process.env.DSH_INSTALL_DIR ? [join(process.env.DSH_INSTALL_DIR, "package.json")] : []),
-    ...((process as any).resourcesPath
-      ? [join((process as any).resourcesPath, "app.asar", "dsh", "package.json")]
+    ...(resourcesPath
+      ? [
+          join(resourcesPath, "app.asar", "dsh", "package.json"),
+          join(resourcesPath, "dsh", "package.json"),
+          join(resourcesPath, "app.asar", "package.json"),
+        ]
       : []),
     process.argv[1],
+    join(process.cwd(), "package.json"),
   ].filter(Boolean);
   for (const a of anchors) {
     try {
-      return pathToFileURL(createRequire(a).resolve("@deepseek-ai/dsh-typert-protocol")).href;
+      const mod = await import(pathToFileURL(createRequire(a).resolve(TYPERT_PROTOCOL_PKG)).href);
+      if (mod?.TypertRemoteService && mod?.Remote && mod?.RemoteError) return mod;
     } catch {}
   }
-  throw Error("Missing DSH Typert runtime");
+  return createFallbackTypertRuntime();
 }
 
-const { TypertRemoteService, Remote, RemoteError } = await import(resolveProtocol());
+const { TypertRemoteService, Remote, RemoteError } = await loadTypertRuntime();
 
 export { bridgeAttachSession as bridge };
 
