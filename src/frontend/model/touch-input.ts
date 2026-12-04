@@ -2,6 +2,19 @@ import { sendKey } from "../surface/keys.ts";
 
 export type TouchBarMode = "auto" | "on" | "off";
 
+export type MobileChromeMode = "auto" | "floating" | "classic";
+
+export interface MobileFabPos {
+  edge: "left" | "right";
+  /** Normalized vertical position in [0, 1] inside the safe vertical track. */
+  yRatio: number;
+}
+
+export const DEFAULT_MOBILE_FAB_POS: MobileFabPos = {
+  edge: "right",
+  yRatio: 0.03,
+};
+
 export type StickyState = "off" | "once" | "locked";
 
 export interface StickyModifiers {
@@ -223,6 +236,74 @@ export function shouldShowTouchDock(
   if (mode === "on") return true;
   if (mode === "off") return false;
   return env.coarsePointer || env.hoverNone || (env.width > 0 && env.width <= 768);
+}
+
+/**
+ * Decide whether the mobile floating chrome mode should collapse fixed top bars
+ * (`.hd-top`, `.hd-tabs`, single-pane `.hd-pane-head`) into a floating trigger + sheet.
+ *
+ * - `"floating"`: always collapse top chrome into the floating hub.
+ * - `"classic"`: always keep the traditional top bar, tab strip, and pane header.
+ * - `"auto"`: activate on phone-sized viewports (<= 540px wide), touch phones (<= 640px wide),
+ *   or landscape phone viewports (touch, <= 960px wide and <= 460px tall), leaving tablets
+ *   (even with an open virtual keyboard) and desktop untouched.
+ */
+export function shouldUseMobileFloatingChrome(
+  mode: MobileChromeMode,
+  env: { width: number; height: number; coarsePointer: boolean; hoverNone: boolean },
+): boolean {
+  if (mode === "floating") return true;
+  if (mode === "classic") return false;
+  const isTouch = env.coarsePointer || env.hoverNone;
+  if (env.width > 0 && env.width <= 540) return true;
+  if (isTouch && env.width > 0 && env.width <= 640) return true;
+  if (isTouch && env.width > 0 && env.width <= 960 && env.height > 0 && env.height <= 460)
+    return true;
+  return false;
+}
+
+/** Validate and normalize a stored floating trigger position. */
+export function cleanMobileFabPos(raw: unknown): MobileFabPos {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...DEFAULT_MOBILE_FAB_POS };
+  const obj = raw as Record<string, unknown>;
+  const edge = obj.edge === "left" || obj.edge === "right" ? obj.edge : DEFAULT_MOBILE_FAB_POS.edge;
+  const yRatio =
+    typeof obj.yRatio === "number" && Number.isFinite(obj.yRatio)
+      ? Math.max(0, Math.min(1, obj.yRatio))
+      : DEFAULT_MOBILE_FAB_POS.yRatio;
+  return { edge, yRatio };
+}
+
+/**
+ * Compute pixel `top` for the floating trigger inside the workbench viewport,
+ * keeping it clear of top/bottom margins and the bottom TouchDock.
+ */
+export function computeFabTopPx(
+  yRatio: number,
+  containerHeight: number,
+  fabHeight = 36,
+  topMargin = 10,
+  bottomMargin = 14,
+): number {
+  const usable = Math.max(0, containerHeight - fabHeight - topMargin - bottomMargin);
+  const clamped = Number.isFinite(yRatio) ? Math.max(0, Math.min(1, yRatio)) : 0;
+  return Math.round(topMargin + clamped * usable);
+}
+
+/** Convert a pointer drop point inside the container into a snapped edge + normalized yRatio. */
+export function snapMobileFabPos(
+  localX: number,
+  localTopY: number,
+  containerWidth: number,
+  containerHeight: number,
+  fabHeight = 36,
+  topMargin = 10,
+  bottomMargin = 14,
+): MobileFabPos {
+  const edge: "left" | "right" = localX < containerWidth / 2 ? "left" : "right";
+  const usable = Math.max(1, containerHeight - fabHeight - topMargin - bottomMargin);
+  const yRatio = Math.max(0, Math.min(1, (localTopY - topMargin) / usable));
+  return { edge, yRatio };
 }
 
 /** Encode an SGR 1006 mouse wheel event for mouse-tracking TUIs (tmux, vim, Claude Code, etc.). */

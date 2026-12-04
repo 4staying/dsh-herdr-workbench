@@ -411,6 +411,23 @@ export const en = {
   touchPasteFailed: "Clipboard read unavailable: {error}",
   touchScrollToBottom: "Jump to bottom",
   touchSidebarDismiss: "Close sidebar",
+
+  // Mobile floating chrome hub
+  mobileChromeSetting: "Mobile toolbar layout",
+  "mobileChrome.auto": "Auto (floating on phone)",
+  "mobileChrome.floating": "Floating hub",
+  "mobileChrome.classic": "Classic bars",
+  mobileFloatOpen: "Open floating controls",
+  mobileFloatClose: "Close floating controls",
+  mobileFloatAria: "Floating workbench controls",
+  mobileFloatDragHint: "Drag to reposition",
+  mobileFloatUseFloating: "Switch to floating controls",
+  mobileFloatUseClassic: "Show classic bars",
+  mobileFloatPinClassic: "Classic bar",
+  mobileFloatTouchBar: "Key bar",
+  mobileFloatTheme: "Theme",
+  mobileFloatFind: "Find",
+  mobileFloatCurrentPane: "Active terminal",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -803,6 +820,22 @@ export const zh: Record<MessageKey, string> = {
   touchPasteFailed: "无法读取剪贴板：{error}",
   touchScrollToBottom: "回到底部",
   touchSidebarDismiss: "关闭侧栏",
+
+  mobileChromeSetting: "移动端栏位模式",
+  "mobileChrome.auto": "自动（手机浮窗）",
+  "mobileChrome.floating": "浮窗模式",
+  "mobileChrome.classic": "传统顶栏",
+  mobileFloatOpen: "打开浮窗控制面板",
+  mobileFloatClose: "收起浮窗控制面板",
+  mobileFloatAria: "浮窗工作台控制",
+  mobileFloatDragHint: "可拖动调整位置",
+  mobileFloatUseFloating: "切换为浮窗模式",
+  mobileFloatUseClassic: "切回传统顶栏",
+  mobileFloatPinClassic: "传统栏",
+  mobileFloatTouchBar: "快捷栏",
+  mobileFloatTheme: "主题",
+  mobileFloatFind: "查找",
+  mobileFloatCurrentPane: "当前终端",
 };
 
 export type Translator = (key: MessageKey, params?: Record<string, string | number>) => string;

@@ -2,14 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyStickyToTypedText,
+  cleanMobileFabPos,
   combineStickyStroke,
+  computeFabTopPx,
   consumeTouchScrollPixels,
+  DEFAULT_MOBILE_FAB_POS,
   DPAD_KEYS,
   INITIAL_STICKY_MODIFIERS,
   setBoundedDraft,
   sgrMouseWheel,
   shouldShowTouchDock,
   shouldSubmitComposerEnter,
+  shouldUseMobileFloatingChrome,
+  snapMobileFabPos,
   swipePage,
   toggleStickyModifier,
   TOUCH_KEY_PAGES,
@@ -133,6 +138,120 @@ test("shouldShowTouchDock respects auto, on, and off modes across desktop, table
     shouldShowTouchDock("off", { width: 390, coarsePointer: true, hoverNone: true }),
     false,
   );
+});
+
+test("shouldUseMobileFloatingChrome activates on phone portrait, phone landscape, and narrow panes without affecting desktop/tablets", () => {
+  // Desktop wide window
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 1280,
+      height: 800,
+      coarsePointer: false,
+      hoverNone: false,
+    }),
+    false,
+  );
+  // Tablet (iPad portrait & landscape) keeps classic chrome in auto mode
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 820,
+      height: 1180,
+      coarsePointer: true,
+      hoverNone: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 1024,
+      height: 768,
+      coarsePointer: true,
+      hoverNone: true,
+    }),
+    false,
+  );
+  // iPad landscape with virtual keyboard open (wide screen, shortened height) stays classic
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 1180,
+      height: 440,
+      coarsePointer: true,
+      hoverNone: true,
+    }),
+    false,
+  );
+  // Phone portrait
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 390,
+      height: 844,
+      coarsePointer: true,
+      hoverNone: true,
+    }),
+    true,
+  );
+  // Phone landscape (wide but very short)
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 844,
+      height: 390,
+      coarsePointer: true,
+      hoverNone: true,
+    }),
+    true,
+  );
+  // Narrow desktop / DevTools mobile preview
+  assert.equal(
+    shouldUseMobileFloatingChrome("auto", {
+      width: 430,
+      height: 760,
+      coarsePointer: false,
+      hoverNone: false,
+    }),
+    true,
+  );
+  // Explicit overrides
+  assert.equal(
+    shouldUseMobileFloatingChrome("floating", {
+      width: 1440,
+      height: 900,
+      coarsePointer: false,
+      hoverNone: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldUseMobileFloatingChrome("classic", {
+      width: 390,
+      height: 844,
+      coarsePointer: true,
+      hoverNone: true,
+    }),
+    false,
+  );
+});
+
+test("mobile floating trigger position sanitizes, clamps, and snaps cleanly to viewport edges", () => {
+  assert.deepEqual(cleanMobileFabPos(null), DEFAULT_MOBILE_FAB_POS);
+  assert.deepEqual(cleanMobileFabPos({ edge: "center", yRatio: 5 }), {
+    edge: "right",
+    yRatio: 1,
+  });
+  assert.deepEqual(cleanMobileFabPos({ edge: "left", yRatio: -0.5 }), {
+    edge: "left",
+    yRatio: 0,
+  });
+  assert.equal(computeFabTopPx(0, 600, 36, 10, 72), 10);
+  assert.equal(computeFabTopPx(1, 600, 36, 10, 72), 492);
+  assert.equal(computeFabTopPx(0.5, 600, 36, 10, 72), 251);
+
+  const leftSnap = snapMobileFabPos(80, 120, 400, 600, 36, 10, 72);
+  assert.equal(leftSnap.edge, "left");
+  assert.ok(leftSnap.yRatio > 0.2 && leftSnap.yRatio < 0.25);
+
+  const rightSnap = snapMobileFabPos(340, 999, 400, 600, 36, 10, 72);
+  assert.equal(rightSnap.edge, "right");
+  assert.equal(rightSnap.yRatio, 1);
 });
 
 test("touch scroll pixel accumulator and SGR mouse wheel encoding produce accurate scroll steps", () => {

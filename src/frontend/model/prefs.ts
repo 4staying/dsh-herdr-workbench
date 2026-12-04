@@ -1,7 +1,7 @@
 import { defaultKeys, parseKeys, type Keymap } from "./keymap.ts";
-import type { TouchBarMode } from "./touch-input.ts";
+import type { MobileChromeMode, TouchBarMode } from "./touch-input.ts";
 import type { TerminalSettings, WorkbenchTheme } from "../surface/contracts.ts";
-export type { WorkbenchTheme, TouchBarMode };
+export type { WorkbenchTheme, TouchBarMode, MobileChromeMode };
 export const WORKBENCH_THEMES: readonly WorkbenchTheme[] = [
   "soft-dark",
   "warm-dark",
@@ -9,9 +9,11 @@ export const WORKBENCH_THEMES: readonly WorkbenchTheme[] = [
   "follow-dsh",
 ];
 export const TOUCH_BAR_MODES: readonly TouchBarMode[] = ["auto", "on", "off"];
+export const MOBILE_CHROME_MODES: readonly MobileChromeMode[] = ["auto", "floating", "classic"];
 export interface Prefs extends TerminalSettings {
   theme: WorkbenchTheme;
   touchBar: TouchBarMode;
+  mobileChrome: MobileChromeMode;
   zoom: number;
   alerts: boolean;
   sounds: boolean;
@@ -39,6 +41,11 @@ export function cleanPrefs(raw: unknown): Prefs {
     (TOUCH_BAR_MODES as readonly string[]).includes(source.touchBar)
   )
     out.touchBar = source.touchBar as TouchBarMode;
+  if (
+    typeof source.mobileChrome === "string" &&
+    (MOBILE_CHROME_MODES as readonly string[]).includes(source.mobileChrome)
+  )
+    out.mobileChrome = source.mobileChrome as MobileChromeMode;
   num("zoom", 0.5, 3);
   num("fontSize", 7, 60);
   num("lineHeight", 1, 2);
@@ -69,6 +76,7 @@ export function cleanPrefs(raw: unknown): Prefs {
 export const defaults = (): Prefs => ({
   theme: "soft-dark",
   touchBar: "auto",
+  mobileChrome: "auto",
   zoom: 1,
   alerts: false,
   sounds: true,

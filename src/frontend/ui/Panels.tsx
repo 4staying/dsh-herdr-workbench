@@ -7,8 +7,10 @@ import { parseKeys, type Keymap } from "../model/keymap.ts";
 import { commandLabel } from "../model/labels.ts";
 import { paletteEntries, type PaletteEntry } from "../model/palette.ts";
 import {
+  MOBILE_CHROME_MODES,
   TOUCH_BAR_MODES,
   WORKBENCH_THEMES,
+  type MobileChromeMode,
   type Prefs,
   type TouchBarMode,
   type WorkbenchTheme,
@@ -813,6 +815,23 @@ export function Settings({
                 onClick={() => change({ touchBar: mode })}
               >
                 {t(`touchBar.${mode}` as MessageKey)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="hd-toggle-row hd-toggle-row-static">
+          <span>{t("mobileChromeSetting")}</span>
+          <div className="hd-segmented" role="radiogroup" aria-label={t("mobileChromeSetting")}>
+            {MOBILE_CHROME_MODES.map((mode: MobileChromeMode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={prefs.mobileChrome === mode}
+                aria-pressed={prefs.mobileChrome === mode}
+                onClick={() => change({ mobileChrome: mode })}
+              >
+                {t(`mobileChrome.${mode}` as MessageKey)}
               </button>
             ))}
           </div>

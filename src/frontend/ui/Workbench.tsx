@@ -27,6 +27,7 @@ import {
   renderChrome,
   resetShipped,
   updateChrome,
+  visibleNodes,
   wakeTabForTerminal,
   type ChromeRegion,
   type LayoutNode,
@@ -42,6 +43,7 @@ import {
   hasActiveSticky,
   INITIAL_STICKY_MODIFIERS,
   shouldShowTouchDock,
+  shouldUseMobileFloatingChrome,
   type StickyModifiers,
 } from "../model/touch-input.ts";
 import {
@@ -104,6 +106,11 @@ import {
   IconWorkbench,
 } from "./Icons.tsx";
 import { Modal, Prompt } from "./Modal.tsx";
+import {
+  MobileFloatHub,
+  type MobileFloatPaneInfo,
+  type MobileFloatTabItem,
+} from "./MobileFloatHub.tsx";
 import { NodeView } from "./PaneTree.tsx";
 import { Launcher, Machines, Palette, Settings, Updates } from "./Panels.tsx";
 import { TouchDock } from "./TouchDock.tsx";
@@ -344,10 +351,12 @@ interface TabLayerProps {
 
 const TabLayer = React.memo(
   function TabLayer({ active, tab, machine, w, zoom, activePane, renderLeaf }: TabLayerProps) {
+    const singlePane = !!zoom || visibleNodes(tab.root).length <= 1;
     return (
       <div
         className={active ? "hd-tab-layer hd-tab-layer-active" : "hd-tab-layer"}
         data-active-tab={active ? "true" : undefined}
+        data-single-pane={singlePane ? "true" : undefined}
         hidden={!active}
       >
         <NodeView
@@ -504,9 +513,13 @@ export function Workbench({
     if (sessionStorage.getItem("herdr.connected") === "true") return;
     void loadCoreCandidates(false);
   }, [w.phase, loadCoreCandidates]);
-  const [isNarrow, setIsNarrow] = React.useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 768 : false,
-  );
+  const [viewportSize, setViewportSize] = React.useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 1024,
+    height: typeof window !== "undefined" ? window.innerHeight : 768,
+  }));
+  const isNarrow = viewportSize.width <= 768;
+  const [kbInset, setKbInset] = React.useState(0);
+  const [mobileFloatOpen, setMobileFloatOpen] = React.useState(false);
   const [touchEnv, setTouchEnv] = React.useState(() => ({
     coarsePointer:
       typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -549,9 +562,11 @@ export function Workbench({
     const sync = () => {
       raf = 0;
       const wPx = el.clientWidth;
-      if (wPx > 0) {
-        const nextNarrow = wPx <= 768;
-        setIsNarrow((prev) => (prev === nextNarrow ? prev : nextNarrow));
+      const hPx = el.clientHeight;
+      if (wPx > 0 || hPx > 0) {
+        setViewportSize((prev) =>
+          prev.width === wPx && prev.height === hPx ? prev : { width: wPx, height: hPx },
+        );
       }
     };
     sync();
@@ -586,6 +601,7 @@ export function Workbench({
       if (!el) return;
       const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
       el.style.setProperty("--hd-kb-inset", `${inset}px`);
+      setKbInset((prev) => (prev === inset ? prev : inset));
     };
     syncInset();
     vv.addEventListener("resize", syncInset);
@@ -2262,10 +2278,75 @@ export function Workbench({
   const touchDockVisible =
     online &&
     shouldShowTouchDock(prefs.touchBar, {
-      width: isNarrow ? 768 : 1024,
+      width: viewportSize.width,
       coarsePointer: touchEnv.coarsePointer,
       hoverNone: touchEnv.hoverNone,
     });
+
+  const mobileFloatingActive =
+    online &&
+    shouldUseMobileFloatingChrome(prefs.mobileChrome, {
+      width: viewportSize.width,
+      height: viewportSize.height,
+      coarsePointer: touchEnv.coarsePointer,
+      hoverNone: touchEnv.hoverNone,
+    });
+
+  React.useEffect(() => {
+    if (!mobileFloatingActive || modal || (isNarrow && sidebarMode === "open")) {
+      setMobileFloatOpen(false);
+    }
+  }, [mobileFloatingActive, modal, isNarrow, sidebarMode]);
+
+  const activePaneAddr = mobileFloatingActive && p ? addressOf(p, m) : undefined;
+  const activePaneCwd = activePaneAddr ? w.cwd(activePaneAddr) : undefined;
+
+  const mobileFloatData = React.useMemo<{
+    tabs: MobileFloatTabItem[];
+    settledCount: number;
+    pane: MobileFloatPaneInfo | null;
+  }>(() => {
+    if (!mobileFloatingActive) return { tabs: [], settledCount: 0, pane: null };
+    const list: MobileFloatTabItem[] = [];
+    let settledCount = 0;
+    if (s) {
+      for (let i = 0; i < s.tabs.length; i++) {
+        const item = s.tabs[i]!;
+        if (v.tabs[item.id]?.settled) {
+          settledCount++;
+          continue;
+        }
+        const st = tabStatus(item.id);
+        list.push({
+          id: item.id,
+          title: tabDisplayTitle(item, i),
+          active: item.id === tab?.id,
+          status: st === "working" || st === "blocked" || st === "done" ? st : undefined,
+        });
+      }
+    }
+    let pane: MobileFloatPaneInfo | null = null;
+    if (p && tab) {
+      const record = activePaneAddr ? termIndex.byAddress.get(activePaneAddr) : undefined;
+      const st = activePaneAddr ? termIndex.statusByAddress.get(activePaneAddr) : undefined;
+      const tabZoomId = v.tabs[tab.id]?.zoomed ?? null;
+      pane = {
+        id: p.id,
+        title:
+          p.title ||
+          (record ? terminalTitle(record) : "") ||
+          activePaneAddr ||
+          p.content?.mod ||
+          p.type,
+        cwd: activePaneCwd,
+        address: activePaneAddr,
+        status: st === "working" || st === "blocked" || st === "done" ? st : undefined,
+        isZoomed: tabZoomId === p.id,
+        isMultiPane: visibleNodes(tab.root).length > 1,
+      };
+    }
+    return { tabs: list, settledCount, pane };
+  }, [mobileFloatingActive, s, v, tab, p, m, termIndex, activePaneAddr, activePaneCwd]);
 
   const activeTerminalAddr =
     peek?.address || (p ? addressOf(p) : "") || ui.focusAddr() || composedAgent || "";
@@ -2354,6 +2435,7 @@ export function Workbench({
           data-theme={prefs.theme}
           data-narrow={isNarrow ? "true" : undefined}
           data-touch-dock={touchDockVisible ? "true" : undefined}
+          data-mobile-floating={mobileFloatingActive ? "true" : undefined}
           ref={root}
           aria-label={t("name")}
           onKeyDown={(e) => {
@@ -2367,9 +2449,13 @@ export function Workbench({
               e.target instanceof HTMLSelectElement
             )
               return;
-            if (e.key === "Escape" && (peek || (isNarrow && sidebarMode === "open"))) {
+            if (
+              e.key === "Escape" &&
+              (mobileFloatOpen || peek || (isNarrow && sidebarMode === "open"))
+            ) {
               e.preventDefault();
-              if (peek) dismiss();
+              if (mobileFloatOpen) setMobileFloatOpen(false);
+              else if (peek) dismiss();
               else setSidebarMode("hidden");
               return;
             }
@@ -2457,6 +2543,16 @@ export function Workbench({
                 )}
             </div>
             <div className="hd-actions">
+              {online && isNarrow && !mobileFloatingActive && (
+                <button
+                  className="hd-icon-button"
+                  aria-label={t("mobileFloatUseFloating")}
+                  title={t("mobileFloatUseFloating")}
+                  onClick={() => setPrefs({ ...prefs, mobileChrome: "floating" })}
+                >
+                  <IconLayers size={15} />
+                </button>
+              )}
               {online && (
                 <button
                   className="hd-icon-button"
@@ -2721,6 +2817,65 @@ export function Workbench({
               <main className="hd-composition" style={{ zoom: prefs.zoom }}>
                 {composition && region(composition)}
               </main>
+              {mobileFloatingActive && (
+                <MobileFloatHub
+                  open={mobileFloatOpen}
+                  onOpenChange={setMobileFloatOpen}
+                  containerRef={root}
+                  viewportHeight={Math.max(160, viewportSize.height - kbInset)}
+                  touchDockVisible={touchDockVisible}
+                  phase={w.phase}
+                  spaceLabel={s ? spaceName(s) : ""}
+                  tabs={mobileFloatData.tabs}
+                  settledCount={mobileFloatData.settledCount}
+                  canCreateTab={allowed}
+                  activePane={mobileFloatData.pane}
+                  urgentBlocked={termIndex.blocked}
+                  urgentWorking={termIndex.working}
+                  theme={prefs.theme}
+                  onOpenSidebar={toggleSidebarVisibility}
+                  onOpenPicker={() => popup("picker")}
+                  onSelectTab={(id) => w.view({ type: "tab.select", id })}
+                  onCloseTab={(id) => fire("tab.close", { id })}
+                  onNewTab={() => popup("launch", { kind: "tab" })}
+                  onFocusUrgent={() => {
+                    if (termIndex.urgentAddress)
+                      fire("agent.focus", { terminal: termIndex.urgentAddress });
+                    else setSidebarMode("open");
+                  }}
+                  onPaneZoom={() => {
+                    if (p) fire("pane.zoom", { pane: qualify(p.id, m) });
+                  }}
+                  onPaneSplitDown={() => {
+                    if (p) fire("pane.split", { pane: qualify(p.id, m), direction: "down" });
+                  }}
+                  onPaneFind={() => {
+                    activeDispatchRef.current()?.("terminal.find");
+                  }}
+                  onPaneMenu={() => {
+                    if (p) {
+                      popup("menu", {
+                        address: addressOf(p, m),
+                        viewer: viewerKey(p.id, m),
+                        pane: p.id,
+                        machine: m,
+                      });
+                    }
+                  }}
+                  onToggleTouchBar={() =>
+                    setPrefs({ ...prefs, touchBar: touchDockVisible ? "off" : "on" })
+                  }
+                  onOpenCommands={() => popup("app.palette")}
+                  onOpenMachines={() => popup("machines")}
+                  onCycleTheme={() => {
+                    const idx = WORKBENCH_THEMES.indexOf(prefs.theme);
+                    const next = WORKBENCH_THEMES[(idx + 1) % WORKBENCH_THEMES.length]!;
+                    setPrefs({ ...prefs, theme: next });
+                  }}
+                  onOpenSettings={() => popup("app.settings")}
+                  onSwitchClassic={() => setPrefs({ ...prefs, mobileChrome: "classic" })}
+                />
+              )}
               {touchDockVisible && (
                 <TouchDock
                   terminalKey={activeTerminalAddr}
