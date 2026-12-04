@@ -25,7 +25,7 @@
 
 ### 使用前提
 
-- 已安装 **DeepSeek Harness Desktop**（`0.2.2-rc.5`）
+- 已安装 **DeepSeek Harness Desktop**（`>=0.2.2-rc.5`）
 - 本机已安装兼容的 Herdr 客户端 `hc`（generation 1，版本 ≥ `0.1.11`）及运行中的 `herdr-core`
 
 ### 安装插件

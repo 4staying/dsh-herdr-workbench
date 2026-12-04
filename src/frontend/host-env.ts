@@ -3,7 +3,7 @@ import type { HostEnvironment } from "../protocol/index.ts";
 
 export const DEFAULT_HOST_ENV: HostEnvironment = {
   appName: "Herdr Workbench",
-  version: "0.4.0",
+  version: "0.4.1",
   channel: "source",
   reservedStrokes: new Set(),
   supportsHostTheme: false,

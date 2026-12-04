@@ -11,6 +11,7 @@ const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 test("bundle manifest exports every runtime file the DSH loader requests", async () => {
   assert.equal(manifest.name, "@local/dsh-herdr-workbench");
   assert.equal(manifest.type, "module");
+  assert.equal(manifest.engines?.dsh, ">=0.2.2-rc.5");
   assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
   assert.equal(manifest.dsh.client.platform, "web");
   for (const target of [".", "./client", "./typert", "./remote", "./icon", "./package.json"]) {

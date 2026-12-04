@@ -12,7 +12,7 @@
 
 **测试安全**：原版订阅可能转发其他机器的事件。若不能在首次连接前确认测试 core 与路由已隔离，不要点击连接；不要用日常 core 探测来证明隔离。
 
-Built for DSH Desktop 0.2.2-rc.5. This bundle attaches to your existing Herdr terminals. It does not implement a PTY server. The browser only attaches after you opt in; disconnecting is not killing. See the bundled licenses for upstream layouts, keymaps, assets and terminal libraries.
+Built for DSH Desktop >=0.2.2-rc.5. This bundle attaches to your existing Herdr terminals. It does not implement a PTY server. The browser only attaches after you opt in; disconnecting is not killing. See the bundled licenses for upstream layouts, keymaps, assets and terminal libraries.
 
 ## 脚本入口
 

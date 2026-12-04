@@ -25,7 +25,7 @@ No separate desktop app or new terminal server is needed—open **Herdr workbenc
 
 ### Prerequisites
 
-- **DeepSeek Harness Desktop** (`0.2.2-rc.5`) installed
+- **DeepSeek Harness Desktop** (`>=0.2.2-rc.5`) installed
 - Compatible Herdr CLI `hc` (generation 1, version ≥ `0.1.11`) and a running `herdr-core`
 
 ### Installing the Plugin

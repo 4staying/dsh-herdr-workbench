@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-herdr-workbench",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A Herdr terminal and agent workbench for DeepSeek Harness.",
   "repository": "https://github.com/4staying/dsh-herdr-workbench",
   "private": true,
@@ -9,7 +9,7 @@
     "herdr-workbench": "./dist/herdr-cli.js"
   },
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": ">=0.2.2-rc.5"
   },
   "exports": {
     ".": "./dist/index.js",
