@@ -13,6 +13,7 @@ import {
   sgrMouseWheel,
   shouldShowTouchDock,
   shouldSubmitComposerEnter,
+  shouldSuppressAutoKeyboard,
   shouldUseMobileFloatingChrome,
   snapMobileFabPos,
   swipePage,
@@ -137,6 +138,37 @@ test("shouldShowTouchDock respects auto, on, and off modes across desktop, table
   assert.equal(
     shouldShowTouchDock("off", { width: 390, coarsePointer: true, hoverNone: true }),
     false,
+  );
+});
+
+test("shouldSuppressAutoKeyboard blocks default keyboard popups on phone, tablet, and narrow screens only", () => {
+  // Wide non-touch desktop allows automatic focus
+  assert.equal(
+    shouldSuppressAutoKeyboard({ width: 1280, coarsePointer: false, hoverNone: false }),
+    false,
+  );
+  // Phone portrait & landscape
+  assert.equal(
+    shouldSuppressAutoKeyboard({ width: 390, coarsePointer: true, hoverNone: true }),
+    true,
+  );
+  assert.equal(
+    shouldSuppressAutoKeyboard({ width: 844, coarsePointer: true, hoverNone: true }),
+    true,
+  );
+  // Tablet / iPad
+  assert.equal(
+    shouldSuppressAutoKeyboard({ width: 1024, coarsePointer: true, hoverNone: false }),
+    true,
+  );
+  // Narrow screen (even with fine pointer)
+  assert.equal(
+    shouldSuppressAutoKeyboard({ width: 768, coarsePointer: false, hoverNone: false }),
+    true,
+  );
+  assert.equal(
+    shouldSuppressAutoKeyboard({ width: 420, coarsePointer: false, hoverNone: false }),
+    true,
   );
 });
 

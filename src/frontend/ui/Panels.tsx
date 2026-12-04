@@ -141,9 +141,11 @@ export function Launcher({
 export function Palette({
   run,
   keys,
+  autoFocus = true,
 }: {
   run: (c: string, a: Record<string, unknown>) => Promise<any>;
   keys: Keymap;
+  autoFocus?: boolean;
 }) {
   const t = useT();
   const host = useHostEnv();
@@ -275,7 +277,7 @@ export function Palette({
         <IconSearch size={15} className="hd-search-icon" />
         <input
           type="search"
-          autoFocus
+          autoFocus={autoFocus}
           aria-label={t("searchCommands")}
           placeholder={t("searchCommandsPlaceholder")}
           value={q}
@@ -297,7 +299,7 @@ export function Palette({
             <label key={name} className="hd-field">
               <span>{name}</span>
               <input
-                autoFocus={name === current.required[0]}
+                autoFocus={autoFocus && name === current.required[0]}
                 value={values[name] ?? ""}
                 onChange={(e) => V({ ...values, [name]: e.target.value })}
               />

@@ -84,6 +84,8 @@ export interface TerminalPaneProps {
   onViewed?(address: string, looking: boolean): void;
   /** Set false when an overlay covers this terminal. */
   visible?: boolean;
+  /** Suppress automatic terminal focus and virtual keyboard popups on mobile/touch/narrow viewports. */
+  suppressAutoFocus?: boolean;
   onStatus?(address: string, kind: "ready" | "lost" | "exited", message?: string): void;
   settings?: TerminalSettings;
   registerCommands?(address: string, dispatch: TerminalDispatch): void | (() => void);

@@ -43,6 +43,7 @@ import {
   hasActiveSticky,
   INITIAL_STICKY_MODIFIERS,
   shouldShowTouchDock,
+  shouldSuppressAutoKeyboard,
   shouldUseMobileFloatingChrome,
   type StickyModifiers,
 } from "../model/touch-input.ts";
@@ -246,6 +247,7 @@ interface BoundTerminalProps {
   paneHidden: boolean;
   focused: boolean;
   visible: boolean;
+  suppressAutoFocus: boolean;
   live: readonly string[];
   prefs: Prefs;
   rightClick: "menu" | "program";
@@ -275,6 +277,7 @@ const BoundTerminal = React.memo(function BoundTerminal({
   paneHidden,
   focused,
   visible,
+  suppressAutoFocus,
   live,
   prefs,
   rightClick,
@@ -321,6 +324,7 @@ const BoundTerminal = React.memo(function BoundTerminal({
       pasteFiles={api.pasteFiles}
       focused={focused}
       visible={visible}
+      suppressAutoFocus={suppressAutoFocus}
       liveAddresses={live}
       onViewed={onViewed}
       registerCommands={registerCommands}
@@ -530,6 +534,11 @@ export function Workbench({
         ? window.matchMedia("(hover: none)").matches
         : false,
   }));
+  const suppressAutoKeyboard = shouldSuppressAutoKeyboard({
+    width: viewportSize.width,
+    coarsePointer: touchEnv.coarsePointer,
+    hoverNone: touchEnv.hoverNone,
+  });
   const isNarrowRef = React.useRef(isNarrow);
   isNarrowRef.current = isNarrow;
   const [sidebarMode, setSidebarModeState] = React.useState<"open" | "hidden">(() => {
@@ -1098,6 +1107,7 @@ export function Workbench({
         paneHidden={paneHidden}
         focused={isFocused}
         visible={isVisible}
+        suppressAutoFocus={suppressAutoKeyboard}
         live={live}
         prefs={prefs}
         rightClick={
@@ -2850,7 +2860,7 @@ export function Workbench({
                     if (p) fire("pane.split", { pane: qualify(p.id, m), direction: "down" });
                   }}
                   onPaneFind={() => {
-                    activeDispatchRef.current()?.("terminal.find");
+                    activeDispatchRef.current()?.("terminal.search");
                   }}
                   onPaneMenu={() => {
                     if (p) {
@@ -2998,13 +3008,14 @@ export function Workbench({
               ) : modal === "app.palette" ? (
                 <Palette
                   keys={prefs.keys}
+                  autoFocus={!suppressAutoKeyboard}
                   run={async (c, a) => {
                     await run(c, a);
                     M("");
                   }}
                 />
               ) : modal === "picker" ? (
-                <Picker items={picker} />
+                <Picker items={picker} autoFocus={!suppressAutoKeyboard} />
               ) : modal === "menu" ? (
                 options([
                   [t("termFind"), "terminal.search"],
@@ -3053,13 +3064,14 @@ export function Workbench({
                   ],
                 ])
               ) : modal === "app.help" ? (
-                <KeyHelp keys={prefs.keys} />
+                <KeyHelp keys={prefs.keys} autoFocus={!suppressAutoKeyboard} />
               ) : modal === "app.feedback" ? (
                 <Feedback
                   message={detail.message}
                   from={detail.from}
                   layout={chrome.name}
                   core={w.hello?.version}
+                  autoFocus={!suppressAutoKeyboard}
                 />
               ) : (
                 <Welcome
@@ -3080,6 +3092,7 @@ export function Workbench({
               text={question.text}
               initial={question.value}
               answer={question.answer}
+              autoFocus={!suppressAutoKeyboard}
             />
           )}
         </section>

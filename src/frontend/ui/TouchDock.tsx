@@ -169,11 +169,17 @@ export const TouchDock = React.memo(function TouchDock({
     };
   }, [stopRepeat]);
 
-  // Track whether an xterm helper textarea currently holds focus.
+  // Track whether an xterm helper textarea currently holds soft-keyboard focus.
   React.useEffect(() => {
     const syncFocus = () => {
       const el = document.activeElement;
-      setKeyboardActive(!!(el && el.classList.contains("xterm-helper-textarea")));
+      setKeyboardActive(
+        !!(
+          el &&
+          el.classList.contains("xterm-helper-textarea") &&
+          el.getAttribute("inputmode") !== "none"
+        ),
+      );
     };
     syncFocus();
     document.addEventListener("focusin", syncFocus);
@@ -555,7 +561,8 @@ export const TouchDock = React.memo(function TouchDock({
                 } else if (e.key === "Escape") {
                   e.preventDefault();
                   setComposerOpen(false);
-                  onFocusTerminal();
+                  if (isTouchPrimary) inputRef.current?.blur();
+                  else onFocusTerminal();
                 }
               }}
             />

@@ -16,7 +16,7 @@ export type PickItem = {
 };
 
 /** Picker navigation is local: Escape closes through the enclosing dialog; Enter never falls through to the PTY. */
-export function Picker({ items }: { items: PickItem[] }) {
+export function Picker({ items, autoFocus = true }: { items: PickItem[]; autoFocus?: boolean }) {
   const t = useT();
   const [q, Q] = React.useState(""),
     [i, I] = React.useState(() =>
@@ -41,7 +41,7 @@ export function Picker({ items }: { items: PickItem[] }) {
       <div className="hd-search-box hd-search-lg">
         <IconSearch size={15} className="hd-search-icon" />
         <input
-          autoFocus
+          autoFocus={autoFocus}
           type="search"
           aria-label={t("filterSpacesTabs")}
           value={q}
@@ -91,11 +91,13 @@ export function Feedback({
   from,
   layout,
   core,
+  autoFocus = true,
 }: {
   message?: string;
   from?: string;
   layout: string;
   core?: string;
+  autoFocus?: boolean;
 }) {
   const t = useT();
   const host = useHostEnv();
@@ -154,7 +156,7 @@ export function Feedback({
       <label className="hd-field">
         <span>{t("feedbackBodyLabel")}</span>
         <textarea
-          autoFocus
+          autoFocus={autoFocus}
           maxLength={4000}
           value={body}
           onChange={(e) => B(e.target.value)}
@@ -294,7 +296,7 @@ const HELP_HIDDEN_COMMANDS = new Set([
   "layout.reset",
 ]);
 
-export function KeyHelp({ keys }: { keys: Keymap }) {
+export function KeyHelp({ keys, autoFocus = true }: { keys: Keymap; autoFocus?: boolean }) {
   const t = useT();
   const host = useHostEnv();
   const [q, Q] = React.useState("");
@@ -319,7 +321,7 @@ export function KeyHelp({ keys }: { keys: Keymap }) {
         <IconSearch size={15} className="hd-search-icon" />
         <input
           type="search"
-          autoFocus
+          autoFocus={autoFocus}
           aria-label={t("filterShortcuts")}
           placeholder={t("filterShortcutsPlaceholder")}
           value={q}

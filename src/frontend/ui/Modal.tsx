@@ -53,10 +53,12 @@ export function Prompt({
   text,
   initial,
   answer,
+  autoFocus = true,
 }: {
   text: string;
   initial?: string;
   answer: (v: string | null) => void;
+  autoFocus?: boolean;
 }) {
   const t = useT();
   const [s, set] = React.useState(initial ?? "");
@@ -77,7 +79,7 @@ export function Prompt({
         <p className="hd-prompt-text">{text}</p>
         {!isConfirm && (
           <input
-            autoFocus
+            autoFocus={autoFocus}
             value={s}
             onFocus={(e) => e.target.select()}
             onChange={(e) => set(e.target.value)}

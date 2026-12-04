@@ -315,6 +315,7 @@ export const TerminalPane = React.memo(
     prev.address === next.address &&
     prev.focused === next.focused &&
     prev.visible === next.visible &&
+    prev.suppressAutoFocus === next.suppressAutoFocus &&
     prev.rightClick === next.rightClick &&
     prev.attach === next.attach &&
     prev.pasteFiles === next.pasteFiles &&
@@ -390,7 +391,11 @@ function TerminalView(props: TerminalPaneProps) {
   const closeSearch = () => {
     setFind(false);
     ref.current?.clear();
-    ref.current?.term.focus();
+    if (latest.current.suppressAutoFocus) {
+      searchField.current?.blur();
+    } else {
+      ref.current?.term.focus();
+    }
   };
   React.useEffect(() => {
     const el = host.current;
@@ -449,6 +454,25 @@ function TerminalView(props: TerminalPaneProps) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    // On mobile/touch/narrow screens, keep the OS virtual keyboard closed unless the
+    // user explicitly invokes terminal.focus (e.g. via the TouchDock keyboard button).
+    let explicitSoftKeyboard = false;
+    let lastTouchAt = 0;
+    const lockSoftKeyboard = () => {
+      explicitSoftKeyboard = false;
+      if (latest.current.suppressAutoFocus && term.textarea) {
+        term.textarea.setAttribute("inputmode", "none");
+      }
+    };
+    const unlockSoftKeyboard = () => {
+      const ta = term.textarea;
+      if (ta && ta.getAttribute("inputmode") === "none" && document.activeElement === ta) {
+        ta.blur();
+      }
+      explicitSoftKeyboard = true;
+      ta?.removeAttribute("inputmode");
+    };
+    lockSoftKeyboard();
     // DSH or user theme preferences can switch without remounting the plugin.
     let unsubTheme: (() => void) | undefined;
     const syncThemeSubscription = (preset?: WorkbenchTheme) => {
@@ -560,10 +584,12 @@ function TerminalView(props: TerminalPaneProps) {
           return true;
         }
         if (name === "terminal.focus") {
+          unlockSoftKeyboard();
           term.focus();
           return true;
         }
         if (name === "terminal.blur") {
+          lockSoftKeyboard();
           term.textarea?.blur();
           return true;
         }
@@ -762,14 +788,39 @@ function TerminalView(props: TerminalPaneProps) {
       opts,
     );
     el.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.pointerType === "touch") lastTouchAt = Date.now();
+      },
+      { ...opts, capture: true, passive: true },
+    );
+    el.addEventListener(
       "focusin",
-      () => {
+      (e) => {
         latest.current.onFocus?.(address);
+        if (
+          latest.current.suppressAutoFocus &&
+          !explicitSoftKeyboard &&
+          e.target === term.textarea &&
+          Date.now() - lastTouchAt < 1000
+        ) {
+          term.textarea?.setAttribute("inputmode", "none");
+          term.textarea?.blur();
+          scheduleView();
+          return;
+        }
         view();
       },
       opts,
     );
-    el.addEventListener("focusout", scheduleView, opts);
+    el.addEventListener(
+      "focusout",
+      () => {
+        lockSoftKeyboard();
+        scheduleView();
+      },
+      opts,
+    );
     const firstRenderSub = term.onRender(() => {
       if (!drawn) {
         drawn = true;
@@ -1208,6 +1259,7 @@ function TerminalView(props: TerminalPaneProps) {
     el.addEventListener(
       "touchstart",
       (e) => {
+        lastTouchAt = Date.now();
         stopInertia();
         if (e.touches.length !== 1) {
           resetTouch();
@@ -1328,6 +1380,7 @@ function TerminalView(props: TerminalPaneProps) {
         setEndDetail({});
         latest.current.onStatus?.(address, "ready");
         if (
+          !latest.current.suppressAutoFocus &&
           latest.current.focused &&
           latest.current.visible !== false &&
           !document.activeElement?.closest?.(".hd-touch-dock")
@@ -1390,10 +1443,25 @@ function TerminalView(props: TerminalPaneProps) {
         if (latest.current.visible !== false) ref.current?.restoreScroll();
       });
     }
-    if (props.focused && isVisible && !document.activeElement?.closest?.(".hd-touch-dock"))
+    if (props.suppressAutoFocus) {
+      if (!isVisible && document.activeElement === r.term.textarea) {
+        r.term.textarea?.setAttribute("inputmode", "none");
+        r.term.textarea?.blur();
+      }
+    } else if (props.focused && isVisible && !document.activeElement?.closest?.(".hd-touch-dock")) {
       r.term.focus();
+    }
     r.view();
-  }, [props.focused, props.visible]);
+  }, [props.focused, props.visible, props.suppressAutoFocus]);
+  React.useEffect(() => {
+    const ta = ref.current?.term.textarea;
+    if (!ta) return;
+    if (props.suppressAutoFocus) {
+      if (document.activeElement !== ta) ta.setAttribute("inputmode", "none");
+    } else {
+      ta.removeAttribute("inputmode");
+    }
+  }, [props.suppressAutoFocus, attempt]);
   const settingsKey = appearanceKey(props.settings);
   React.useEffect(() => {
     const r = ref.current;

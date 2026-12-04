@@ -239,6 +239,19 @@ export function shouldShowTouchDock(
 }
 
 /**
+ * Decide whether automatic keyboard focus (auto-focusing terminals on connect/switch/close-find,
+ * accidental touch taps on the terminal canvas, or modal `autoFocus` inputs) must be suppressed
+ * so mobile, tablet, and narrow screens never pop up the soft keyboard unexpectedly.
+ */
+export function shouldSuppressAutoKeyboard(env: {
+  width: number;
+  coarsePointer: boolean;
+  hoverNone: boolean;
+}): boolean {
+  return env.coarsePointer || env.hoverNone || (env.width > 0 && env.width <= 768);
+}
+
+/**
  * Decide whether the mobile floating chrome mode should collapse fixed top bars
  * (`.hd-top`, `.hd-tabs`, single-pane `.hd-pane-head`) into a floating trigger + sheet.
  *
