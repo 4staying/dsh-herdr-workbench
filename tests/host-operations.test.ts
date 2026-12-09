@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -14,7 +14,7 @@ import {
 import { launchArgv, winLaunch } from "../src/backend/launch.ts";
 
 const fail = () => assert.fail("unexpected hc connect RPC");
-test("unsafe wire layout numbers and duplicate keys cannot round-trip into CAS", async (t) => {
+test("unsafe wire layout numbers and duplicate keys cannot round-trip into CAS", async () => {
   for (const literal of [
     "0.123456789012345678901",
     "9007199254740993",
@@ -24,7 +24,7 @@ test("unsafe wire layout numbers and duplicate keys cannot round-trip into CAS",
     const { host, peers } = fixture((r, p) =>
       p.send(0, 0, `{"id":${r.id},"result":{"version":1,"value":{"opaque":${literal}}}}`),
     );
-    t.after(() => host.dispose());
+    onTestFinished(() => host.dispose());
     await assert.rejects(host.docGet(""), /round-trip|Duplicate/);
     assert.deepEqual(
       peers[0].requests.map((r) => r.method),
@@ -32,7 +32,7 @@ test("unsafe wire layout numbers and duplicate keys cannot round-trip into CAS",
     );
   }
 });
-test("doc scope and CAS: preserve unknown fields, conflict re-reads once, never auto-overwrites", async (t) => {
+test("doc scope and CAS: preserve unknown fields, conflict re-reads once, never auto-overwrites", async () => {
   const value = { spaces: [{ id: "S", vendor: 42 }], future: { opaque: ["mod"] } },
     requests: any[] = [];
   let conflict = true;
@@ -42,7 +42,7 @@ test("doc scope and CAS: preserve unknown fields, conflict re-reads once, never 
     else if (conflict) p.error(r.id, "conflict");
     else p.reply(r.id, { version: 4 });
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   assert.deepEqual(await host.docGet("fixture"), { version: 3, value });
   const result = await host.docSet("fixture", 1, { spaces: [] });
   assert.deepEqual(result, { version: 3, value, conflict: true });
@@ -55,7 +55,7 @@ test("doc scope and CAS: preserve unknown fields, conflict re-reads once, never 
   assert.deepEqual(await host.docSet("", 3, value), { version: 4, value, conflict: false });
   assert.deepEqual(requests.at(-1)![1], { name: "herdr-app", on: null, version: 3, value });
 });
-test("program and initial task stay literal argv; machine-local labels, display, cwd-follow, keep and label wire", async (t) => {
+test("program and initial task stay literal argv; machine-local labels, display, cwd-follow, keep and label wire", async () => {
   const task = 'code changes "quoted" ; test $(ignored)\nSecond line';
   let runs = 0;
   const { host, peers } = fixture((r, p) => {
@@ -64,7 +64,7 @@ test("program and initial task stay literal argv; machine-local labels, display,
       else p.reply(r.id, { address: "fixture/t12" });
     } else p.reply(r.id, {});
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const start = {
     machine: "fixture",
     argv: ["codex", "--no-daemon"],
@@ -113,12 +113,12 @@ test("program and initial task stay literal argv; machine-local labels, display,
     ],
   );
 });
-test("do not retry ambiguous spawn timeouts or explicit bad folders; Windows fallback quotes all words", async (t) => {
+test("do not retry ambiguous spawn timeouts or explicit bad folders; Windows fallback quotes all words", async () => {
   let timeout = true;
   const { host, peers } = fixture((r, p) =>
     p.error(r.id, "spawn_failed", timeout ? "the holder did not answer" : "folder missing"),
   );
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   await assert.rejects(host.run({ cwd: "/gone", follow: true }), /holder did not answer/);
   timeout = false;
   await assert.rejects(host.run({ cwd: "/gone" }), /folder missing/);
@@ -139,7 +139,7 @@ test("do not retry ambiguous spawn timeouts or explicit bad folders; Windows fal
     "& 'agent' 'it’’s mine'",
   ]);
 });
-test("launchErrors reads last five lines only for this client’s launch exiting nonzero within two seconds", async (t) => {
+test("launchErrors reads last five lines only for this client’s launch exiting nonzero within two seconds", async () => {
   const reads: string[] = [],
     lookups: string[] = [];
   let next = 0;
@@ -176,7 +176,7 @@ test("launchErrors reads last five lines only for this client’s launch exiting
         assert.fail(r.method);
     }
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   for (let i = 0; i < 3; i++) await host.run({});
   const a = new AbortController(),
     it = host.watch(a.signal);
@@ -193,7 +193,7 @@ test("launchErrors reads last five lines only for this client’s launch exiting
     (e) => e instanceof Error && "kind" in e && e.kind === "not_found",
   );
 });
-test("machine CLI and login guidance use official argv, adding/renaming/removing do not attach or kill", async (t) => {
+test("machine CLI and login guidance use official argv, adding/renaming/removing do not attach or kill", async () => {
   const calls: string[][] = [];
   const { host, peers } = fixture(fail, {
     cli: async (a) => {
@@ -216,7 +216,7 @@ test("machine CLI and login guidance use official argv, adding/renaming/removing
           : ok({});
     },
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   assert.deepEqual(
     (await host.machines()).machines.map((m) => [m.name, m.loginCommand]),
     [["old", "hc machine login old"]],
@@ -236,7 +236,7 @@ test("machine CLI and login guidance use official argv, adding/renaming/removing
   await assert.rejects(host.machineAdd("--via"), /Invalid/);
   assert.equal(peers.length, 0);
 });
-test("identity repair requires exact mismatch, preserves saved route and session and resumes add-only after failure", async (t) => {
+test("identity repair requires exact mismatch, preserves saved route and session and resumes add-only after failure", async () => {
   let why = "connection refused",
     exists = true,
     firstAdd = true;
@@ -267,7 +267,7 @@ test("identity repair requires exact mismatch, preserves saved route and session
       return ok({});
     },
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   await assert.rejects(host.machineRepair("fixture"), /not confirmed/);
   why = 'a different core answers there ("new-id")';
   await assert.rejects(host.machineRepair("fixture"), /fixture retry/);
@@ -292,7 +292,7 @@ test("identity repair requires exact mismatch, preserves saved route and session
     ]),
   );
 });
-test("same generation release check and package-managed core guard; no network in fixture", async (t) => {
+test("same generation release check and package-managed core guard; no network in fixture", async () => {
   let gen = 2,
     managed: string | null = "Homebrew";
   let checks = 0;
@@ -313,7 +313,7 @@ test("same generation release check and package-managed core guard; no network i
       },
     },
   );
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   assert.deepEqual(await host.coreStatus(), { version: "0.1.21", managed });
   assert.equal(checks, 0);
   assert.equal((await host.checkCoreUpdate()).ready, null);
@@ -327,7 +327,7 @@ test("same generation release check and package-managed core guard; no network i
   assert.ok(versionCompare("0.2.0", "0.2.0-rc.1") > 0);
   assert.ok(versionCompare("0.2.0-rc.10", "0.2.0-rc.2") > 0);
 });
-test("explicit kill walks unplaced descendants; close walks only old cores; kept subtrees spared", async (t) => {
+test("explicit kill walks unplaced descendants; close walks only old cores; kept subtrees spared", async () => {
   for (const [mode, version, targets] of [
     ["close", "0.1.13", ["t1"]],
     ["close", "0.1.12", ["t1", "t2", "t4"]],
@@ -361,7 +361,7 @@ test("explicit kill walks unplaced descendants; close walks only old cores; kept
       },
       { ...hello, version },
     );
-    t.after(() => host.dispose());
+    onTestFinished(() => host.dispose());
     assert.deepEqual((await host.kill("t1", mode, ["t3"])).terminals, targets);
     assert.deepEqual(
       peers[0].requests.filter((r) => r.method === "terminal.kill").map((r) => r.params.terminal),
@@ -370,7 +370,7 @@ test("explicit kill walks unplaced descendants; close walks only old cores; kept
     host.dispose();
   }
 });
-test("agent and folder probes are named, cached, literal args; marked output only, never turns read/exec into a remote", async (t) => {
+test("agent and folder probes are named, cached, literal args; marked output only, never turns read/exec into a remote", async () => {
   const calls: string[][] = [];
   const { host } = fixture(fail, {
     cli: async (a) => {
@@ -382,7 +382,7 @@ test("agent and folder probes are named, cached, literal args; marked output onl
       return ok({ code: 0, stdout: Buffer.from(result).toString("base64"), stderr: "" });
     },
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   assert.deepEqual(await host.installedAgents("fixture", ["codex", "pi"]), ["pi"]);
   await host.installedAgents("fixture", ["codex", "pi"]);
   assert.equal(calls.length, 1);
@@ -402,7 +402,7 @@ test("agent and folder probes are named, cached, literal args; marked output onl
   ]);
   assert.equal(calls[1].at(-1), "/workspace/user's literal; path");
 });
-test("browser file bytes are staged privately, put on correct remote target, and remote staging always removed", async (t) => {
+test("browser file bytes are staged privately, put on correct remote target, and remote staging always removed", async () => {
   const data = Buffer.from([0, 255, 20, 120]);
   let written = "";
   let bad = false;
@@ -415,7 +415,7 @@ test("browser file bytes are staged privately, put on correct remote target, and
       return ok({ path: bad ? "bad\npath" : "/remote/drop/O'Brien.png" });
     },
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   assert.equal(await host.pasteFile("fixture/t1", "剪贴图.png", data), "/remote/drop/O'Brien.png");
   await assert.rejects(access(written));
   bad = true;
@@ -466,12 +466,12 @@ test("lazy binary discovery uses simulated PATH, Finder paths and login fallback
   );
   assert.equal(login, 1);
 });
-test("SSH candidates only parse isolated config fixture; ignore wildcard hosts/Match and process Include without shell", async (t) => {
+test("SSH candidates only parse isolated config fixture; ignore wildcard hosts/Match and process Include without shell", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-ssh-fixture-"));
   const d = resolve(dir);
   assert.equal(dirname(d), resolve(tmpdir()));
   assert.match(d.split("/").at(-1)!, /^herdr-ssh-fixture-/);
-  t.after(() => rm(d, { recursive: true }));
+  onTestFinished(() => rm(d, { recursive: true }));
   const base = join(d, ".ssh");
   await mkdir(join(base, "conf.d"), { recursive: true });
   await writeFile(
@@ -484,7 +484,7 @@ test("SSH candidates only parse isolated config fixture; ignore wildcard hosts/M
     { alias: "second", aliases: [], hostname: null, user: "remote" },
   ]);
 });
-test("base-36 terminal addresses, Unicode/spaced machine names, ssh:// targets, path commands and idempotent close work consistently", async (t) => {
+test("base-36 terminal addresses, Unicode/spaced machine names, ssh:// targets, path commands and idempotent close work consistently", async () => {
   let ch = 10;
   const cliCalls: string[][] = [];
   const { host } = fixture(
@@ -504,7 +504,7 @@ test("base-36 terminal addresses, Unicode/spaced machine names, ssh:// targets, 
       },
     },
   );
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   assert.equal(await host.run({ machine: "开发机 1" }), "开发机 1/t1g");
   assert.deepEqual(await host.getTerminal("开发机 1/t1g"), { address: "开发机 1/t1g" });
   await host.label("开发机 1/t1g", { "herdr.seen": "1" });
@@ -523,7 +523,7 @@ test("base-36 terminal addresses, Unicode/spaced machine names, ssh:// targets, 
     await assert.rejects(async () => host.getTerminal(bad), /Invalid terminal address/);
   }
 });
-test("listBinaries deduplicates symlinks, infers origins, reports broken configured path and host enforces verified selection", async (t) => {
+test("listBinaries deduplicates symlinks, infers origins, reports broken configured path and host enforces verified selection", async () => {
   const realMap: Record<string, string> = {
     "/fixture/home/.local/bin/herdr-core":
       "/fixture/home/.local/share/herdr-core/current/Contents/MacOS/herdr-core",
@@ -595,7 +595,7 @@ test("listBinaries deduplicates symlinks, infers origins, reports broken configu
       return listed;
     },
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const p1 = host.coreCandidates();
   const p2 = host.coreCandidates();
   releaseScan();
@@ -620,7 +620,7 @@ test("listBinaries deduplicates symlinks, infers origins, reports broken configu
     /not among verified local herdr-core candidates/,
   );
 });
-test("concurrent machines and installedAgents probes deduplicate in-flight subprocesses", async (t) => {
+test("concurrent machines and installedAgents probes deduplicate in-flight subprocesses", async () => {
   let machineCalls = 0,
     probeCalls = 0;
   let releaseMachines!: () => void, releaseProbe!: () => void;
@@ -646,7 +646,7 @@ test("concurrent machines and installedAgents probes deduplicate in-flight subpr
       return { code: 0, stdout: "{}", stderr: "" };
     },
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const mp1 = host.machines(),
     mp2 = host.machines();
   releaseMachines();

@@ -1,4 +1,4 @@
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { encode, decode } from "../src/adapters/codec.ts";
 import { createDshClient } from "../src/dsh/transport.ts";
@@ -309,11 +309,11 @@ test("HiddenWriteCoalescer pipelines foreground bursts into a single packed writ
   coalescer.dispose();
 });
 
-test("Wire Inbox coalesces queued burst frames while preserving order, credits, and close boundary", async (t) => {
+test("Wire Inbox coalesces queued burst frames while preserving order, credits, and close boundary", async () => {
   const { host, peers } = fixture((r, p) => {
     if (r.method === "terminal.attach") p.reply(r.id, { channel: 7, terminal: { address: "t1" } });
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const link = await host.attach(
     { terminal: "t1", cols: 80, rows: 24 },
     new AbortController().signal,

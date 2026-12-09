@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { Workspace } from "../src/frontend/model/workspace.ts";
 import { createDshClient } from "../src/dsh/transport.ts";

@@ -1,4 +1,4 @@
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { HerdrHost } from "../src/backend/index.ts";
 import { Wire, checkHello, frame, Framer } from "../src/backend/wire.ts";
@@ -53,7 +53,7 @@ test("structured startup failure keeps hint; missing handshake times out and rea
   await assert.rejects(new Wire(p2, 10).ready, /timed out/);
   assert.equal(p2.stopped, 1);
 });
-test("racing replay before response, two viewers, focus/resize/facts/automatic, cancel never kills", async (t) => {
+test("racing replay before response, two viewers, focus/resize/facts/automatic, cancel never kills", async () => {
   let next = 40;
   const { host, peers } = fixture((r, p) => {
     assert.equal(r.method, "terminal.attach");
@@ -66,7 +66,7 @@ test("racing replay before response, two viewers, focus/resize/facts/automatic, 
       ]),
     );
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const stop = new AbortController(),
     other = new AbortController(),
     v = await host.attach({ ...opts, display: { bg: "#101010" } }, stop.signal),
@@ -110,11 +110,11 @@ test("racing replay before response, two viewers, focus/resize/facts/automatic, 
   assert.equal((await two.next()).done, true);
   assert.ok(p.requests.every((r) => r.method === "terminal.attach"));
 });
-test("lost connection != exit: reattach same address, no typed bytes replayed and pending RPC fails", async (t) => {
+test("lost connection != exit: reattach same address, no typed bytes replayed and pending RPC fails", async () => {
   const { host, peers } = fixture((r, p) => {
     if (r.method === "terminal.attach") p.reply(r.id, { channel: 91 });
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const v = await host.attach(opts, new AbortController().signal);
   v.input(Buffer.from("one user key"));
   const it = v.output[Symbol.asyncIterator]();
@@ -133,11 +133,11 @@ test("lost connection != exit: reattach same address, no typed bytes replayed an
   assert.equal(peers[1].frames.filter((f) => f.id !== 0 && f.k === 0).length, 0);
   v2.detach();
 });
-test("cancel before attach reply closes late channel; no leak or second viewer disruption", async (t) => {
+test("cancel before attach reply closes late channel; no leak or second viewer disruption", async () => {
   const { host, peers } = fixture((r, p) => {
     if (r.params.terminal === "t1") p.reply(r.id, { channel: 1 });
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const anchor = await host.attach({ ...opts, terminal: "t1" }, new AbortController().signal);
   const a = new AbortController(),
     work = host.attach(opts, a.signal);
@@ -154,7 +154,7 @@ test("cancel before attach reply closes late channel; no leak or second viewer d
   anchor.input(Buffer.from("x"));
   anchor.detach();
 });
-test("baseline, overlapping stale seq, fragmented UTF8, explicit exits, missed and implicit gap recovery", async (t) => {
+test("baseline, overlapping stale seq, fragmented UTF8, explicit exits, missed and implicit gap recovery", async () => {
   let subs = 0;
   const { host, peers } = fixture((r, p) => {
     assert.equal(r.method, "events.subscribe");
@@ -165,7 +165,7 @@ test("baseline, overlapping stale seq, fragmented UTF8, explicit exits, missed a
       terminals: [live(subs === 1 ? "t1" : "t3")],
     });
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const a = new AbortController(),
     it = host.watch(a.signal);
   const first = await it.next();
@@ -244,7 +244,7 @@ test("a document edit refreshes layouts without re-listing machines; only machin
   assert.equal(machine.machines, true);
   assert.equal(s.snapshot(false).machines, false);
 });
-test("late channel allocation after timeout is closed without input or kill", async (t) => {
+test("late channel allocation after timeout is closed without input or kill", async () => {
   let id = 0;
   const { host, peers } = fixture(
     (r) => {
@@ -252,7 +252,7 @@ test("late channel allocation after timeout is closed without input or kill", as
     },
     { timeoutMs: 10 },
   );
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   await assert.rejects(
     host.attach({ terminal: "t1", cols: 80, rows: 24 }, new AbortController().signal),
     /no reply/,

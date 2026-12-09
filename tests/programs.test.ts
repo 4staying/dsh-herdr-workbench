@@ -1,4 +1,4 @@
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,13 +45,13 @@ test("program overrides replace fields, add agents and ignore malformed entries"
     assert.ok(knownAgents(mergePrograms(raw)).length > 0);
 });
 
-test("the Host reads ~/.config/herdr-app/programs.json (or HERDR_APP_HOME) and reports bad files without failing", async (t) => {
+test("the Host reads ~/.config/herdr-app/programs.json (or HERDR_APP_HOME) and reports bad files without failing", async () => {
   const home = await mkdtemp(join(tmpdir(), "herdr-programs-"));
-  t.after(async () => {
+  onTestFinished(async () => {
     await rm(home, { recursive: true, force: true });
   });
   const host = new HerdrHost({ hcPath: "/fixture/no-hc-may-run", herdrHome: home });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const shipped = await host.programs();
   assert.equal(shipped.source, "shipped");
   assert.equal(shipped.error, null);

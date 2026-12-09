@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { paletteEntries, paletteGroup, paletteTitle } from "../src/frontend/model/palette.ts";
 

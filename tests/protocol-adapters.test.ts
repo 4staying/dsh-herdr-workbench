@@ -1,4 +1,4 @@
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { unlink, rmdir } from "node:fs/promises";
@@ -107,7 +107,7 @@ test("HerdrBackend runs standalone without DSH, validates inputs, enforces topol
   await assert.rejects(backend.call("hello", {}, ctx), /disposed/);
 });
 
-test("DirectBackendTransport connects Workspace & binary attach/paste directly to HerdrBackend with zero base64", async (t) => {
+test("DirectBackendTransport connects Workspace & binary attach/paste directly to HerdrBackend with zero base64", async () => {
   let docVersion = 1;
   let docValue: any = {
     spaces: [
@@ -147,7 +147,7 @@ test("DirectBackendTransport connects Workspace & binary attach/paste directly t
   );
 
   const backend = new HerdrBackend({ host });
-  t.after(() => backend.dispose());
+  onTestFinished(() => backend.dispose());
 
   // Spy on base64 pasteFile vs direct pasteFileBytes to prove zero-copy fast path is taken.
   let base64PasteCalls = 0;
@@ -227,14 +227,14 @@ test("DirectBackendTransport connects Workspace & binary attach/paste directly t
   await loop;
 });
 
-test("WireBackendAdapter + WireClientTransport round-trip JSON+base64 streams and >16KiB chunked input", async (t) => {
+test("WireBackendAdapter + WireClientTransport round-trip JSON+base64 streams and >16KiB chunked input", async () => {
   const { host, peers } = fixture((r, p) => {
     if (r.method === "terminal.attach") {
       p.reply(r.id, { channel: 11, terminal: { address: "t1" } });
     }
   });
   const backend = new HerdrBackend({ host });
-  t.after(() => backend.dispose());
+  onTestFinished(() => backend.dispose());
   const server = new WireBackendAdapter(backend);
   const peerCtx: CallContext = { peerId: "wire-peer" };
 

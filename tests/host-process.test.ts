@@ -1,4 +1,4 @@
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, chmod, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -51,7 +51,7 @@ process.stdin.on('data',d=>{
 process.stdin.on('end',()=>process.exit(0));
 `;
 
-async function fakeHc(t: { after: (f: () => Promise<void>) => void }) {
+async function fakeHc() {
   const dir = await mkdtemp(join(tmpdir(), "herdr-fake-hc-"));
   const exe = join(dir, "hc"),
     log = join(dir, "log.jsonl");
@@ -66,7 +66,7 @@ async function fakeHc(t: { after: (f: () => Promise<void>) => void }) {
     throw Error("fake hc is not executable: " + JSON.stringify(probe));
   const previous = process.env.FAKE_HC_LOG;
   process.env.FAKE_HC_LOG = log;
-  t.after(async () => {
+  onTestFinished(async () => {
     if (previous === undefined) delete process.env.FAKE_HC_LOG;
     else process.env.FAKE_HC_LOG = previous;
     await rm(dir, { recursive: true, force: true });
@@ -88,10 +88,10 @@ async function fakeHc(t: { after: (f: () => Promise<void>) => void }) {
 }
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
-test("a spawned fake hc is driven over the real wire: hello, events, attach, doc, run, kill, machines, probes", async (t) => {
-  const { exe, read } = await fakeHc(t);
+test("a spawned fake hc is driven over the real wire: hello, events, attach, doc, run, kill, machines, probes", async () => {
+  const { exe, read } = await fakeHc();
   const host = new HerdrHost({ hcPath: exe });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const hello = await host.hello();
   assert.equal(hello.version, "0.1.22");
   const life = new AbortController(),
@@ -183,7 +183,7 @@ test("a spawned fake hc is driven over the real wire: hello, events, attach, doc
   assert.ok(log.some((r) => r.argv?.[0] === "exec"));
 });
 
-test("a fake core that never greets fails the hello with a bounded timeout and reaps the child", async (t) => {
+test("a fake core that never greets fails the hello with a bounded timeout and reaps the child", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-fake-hc-silent-"));
   const exe = join(dir, "hc");
   await writeFile(
@@ -191,16 +191,16 @@ test("a fake core that never greets fails the hello with a bounded timeout and r
     '#!/usr/bin/env node\nif(process.argv[2]==="--version"){process.stdout.write("hc 0.1.22\\n");process.exit(0)}\nprocess.stdin.resume();setTimeout(()=>process.exit(0),10000)\n',
   );
   await chmod(exe, 0o755);
-  t.after(async () => {
+  onTestFinished(async () => {
     await rm(dir, { recursive: true, force: true });
   });
   const host = new HerdrHost({ hcPath: exe, timeoutMs: 150 });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   await assert.rejects(host.hello(), /timed out|hello/i);
   await tick(100);
 });
 
-test("selecting between two verified fake hc binaries routes hello to the chosen candidate", async (t) => {
+test("selecting between two verified fake hc binaries routes hello to the chosen candidate", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-fake-hc-pick-"));
   const makeFake = async (name: string, ver: string) => {
     const exe = join(dir, name);
@@ -224,7 +224,7 @@ process.stdin.on('end',()=>process.exit(0));
   };
   const a = await makeFake("hc-a", "0.1.21");
   const b = await makeFake("hc-b", "0.1.22");
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const host = new HerdrHost({
     discoverCandidates: async () => ({
       configuredError: null,
@@ -248,7 +248,7 @@ process.stdin.on('end',()=>process.exit(0));
       ],
     }),
   });
-  t.after(() => host.dispose());
+  onTestFinished(() => host.dispose());
   const list = await host.coreCandidates();
   assert.equal(list.selectedPath, a);
   await host.selectCore(b);

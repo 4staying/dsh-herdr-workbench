@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { cleanPrefs, defaults } from "../src/frontend/model/prefs.ts";
 

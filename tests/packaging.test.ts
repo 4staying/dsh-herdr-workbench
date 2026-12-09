@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { readFile, stat, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -41,14 +41,19 @@ test("client bundle is a self-contained lazy CJS factory exporting the plugin", 
   assert.match(source, /return module\.exports;\}\}\);\s*$/);
   // The loader supplies React; everything else is bundled, so no bare ESM import survives.
   assert.ok(!/^\s*import\s+[^("]/m.test(source), "bundle still contains static imports");
-  assert.ok(source.includes('"slots","locale","remote"'), "inject list is not the expected one");
+  assert.match(
+    source,
+    /["'`]slots["'`],\s*["'`]locale["'`],\s*["'`]remote["'`]/,
+    "inject list is not the expected one",
+  );
   assert.ok(
     source.includes("remote.herdrWorkbench") || source.includes('"remote."'),
     "namespace injection is absent",
   );
   assert.ok(!source.includes("uiProbe"), "removed probe method is still referenced");
-  assert.ok(
-    source.includes("text-spacing-trim: space-all"),
+  assert.match(
+    source,
+    /text-spacing-trim:\s*space-all/,
     "client bundle must disable Chromium CJK punctuation trimming inside xterm",
   );
 });
@@ -78,7 +83,10 @@ test("display metadata, icon and licenses are present and valid", async () => {
 
 test("runtime code never embeds credentials, development paths, or test hooks", async () => {
   const home = homedir();
-  for (const file of ["dist/index.js", "dist/client.js", "dist/herdr-cli.js", "dist/typert.js"]) {
+  const distFiles = (await readdir(join(root, "dist"))).filter((f) => f.endsWith(".js"));
+  assert.ok(distFiles.length >= 5, "expected built JS files in bundle/dist");
+  for (const name of distFiles) {
+    const file = join("dist", name);
     const source = await readFile(join(root, file), "utf8");
     assert.ok(!source.includes(home), `${file} leaks a local absolute path`);
     assert.ok(!source.includes("__herdrProbe"), `${file} contains the removed probe`);

@@ -1,4 +1,4 @@
-import test from "node:test";
+import { onTestFinished, test } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveLocalLink } from "../src/backend/local-link.ts";
 
-test("local links resolve only against this computer and this terminal’s working directory", async (t) => {
+test("local links resolve only against this computer and this terminal’s working directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-links-"));
-  t.after(async () => {
+  onTestFinished(async () => {
     await rm(dir, { recursive: true, force: true });
   });
   const file = join(dir, "notes.txt"),
@@ -34,15 +34,15 @@ test("local links resolve only against this computer and this terminal’s worki
   await assert.rejects(resolveLocalLink("t1", "file://otherhost" + file, ""), /local file URL/);
 });
 
-test("~ and $HOME prefixes follow the current home, not a literal directory name", async (t) => {
+test("~ and $HOME prefixes follow the current home, not a literal directory name", async () => {
   const dir = await mkdtemp(join(tmpdir(), "herdr-home-"));
-  t.after(async () => {
+  onTestFinished(async () => {
     await rm(dir, { recursive: true, force: true });
   });
   await writeFile(join(dir, "under-home.txt"), "x");
   const previous = process.env.HOME;
   process.env.HOME = dir;
-  t.after(() => {
+  onTestFinished(() => {
     if (previous === undefined) delete process.env.HOME;
     else process.env.HOME = previous;
   });

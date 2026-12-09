@@ -35,17 +35,18 @@ jobs:
             npm version "$VERSION" --no-git-tag-version --allow-same-version
           fi
 
-      - name: Build plugin bundle
+      - name: Build plugin bundle (Vite)
         run: npm run build
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Run offline tests & syntax check
+      - name: Run Vitest suite & bundle syntax check
         run: |
           npm test
-          node --check bundle/dist/client.js
-          node --check bundle/dist/index.js
+          for f in bundle/dist/*.js; do
+            node --check "$f"
+          done
 
       - name: Pack DSH plugin tarball and bundle zip
         run: |
