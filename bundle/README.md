@@ -1,14 +1,17 @@
-# Herdr Workbench · Herdr 工作台
+# dsh-herdr-workbench
+
+**A DeepSeek Harness plugin for your existing Herdr terminals and coding agents.**
+**DeepSeek Harness 插件，连接你已有的 Herdr 终端与编码 Agent。**
 
 **English** | [简体中文](#简体中文)
 
 ## English
 
-### Your terminals. Your agents. One workbench.
+### Your terminals. Your agents. One DeepSeek Harness plugin.
 
-**Herdr Workbench brings your running Herdr terminals, multi-machine workspaces, and coding agents into DeepSeek Harness — without starting a new terminal server or interrupting the work already in progress.**
+**dsh-herdr-workbench is a DeepSeek Harness (DSH) plugin that brings your running Herdr terminals, multi-machine workspaces, and coding agents into DSH — without starting a new terminal server or interrupting the work already in progress.** It connects to your existing `herdr-core` through the official `hc` CLI; it is not a standalone app and does not replace Herdr.
 
-Whether you're juggling three remote machines or a dozen agents, the workbench gives you one calm place to see what's happening, jump in, and keep shipping.
+Whether you're juggling three remote machines or a dozen agents, the plugin gives you one calm place to see what's happening, jump in, and keep shipping.
 
 #### Why you'll love it
 
@@ -26,7 +29,7 @@ Whether you're juggling three remote machines or a dozen agents, the workbench g
 
 1. Open **Plugins → Add plugin → Install third-party plugin** in DeepSeek Harness.
 2. Enter the npm package name **`dsh-herdr-workbench`** (or choose this project's `bundle/` directory for local development).
-3. Find **Herdr workbench** in the sidebar and click **Connect to core** when you're ready.
+3. Find the plugin in the sidebar and click **Connect to core** when you're ready.
 
 First open never connects in the background. Reattaching is always your call.
 
@@ -61,12 +64,12 @@ herdr-workbench --screen <uuid> do pane.split:right
 
 #### Good to know
 
-- The workbench is a terminal and agent orchestration layer. It does not ship a file tree, Git/worktree panel, or custom themes — the terminal and DeepSeek Harness already have you covered.
+- dsh-herdr-workbench is a DeepSeek Harness plugin for terminal and agent orchestration. It does not ship a file tree, Git/worktree panel, or custom themes — the terminal and DeepSeek Harness already have you covered.
 - Unknown `Mod` entries in custom layouts are preserved as data but not executed.
 - **Before connecting a test core:** subscriptions can forward events from other machines. Only connect after you have confirmed the test core and its routes are isolated; don't probe your everyday core to prove isolation.
-- Compatibility is designed around DSH Desktop `>=0.2.2-rc.5`. Herdr Workbench is released under the MIT License; third-party licenses for upstream layouts, keymaps, assets, and libraries are included in `licenses/`.
+- Compatibility is designed around DSH Desktop `>=0.2.2-rc.5`. dsh-herdr-workbench is released under the MIT License; third-party licenses for upstream layouts, keymaps, assets, and libraries are included in `licenses/`.
 
-**Herdr Workbench is part of the [dsh-herdr-workbench](https://github.com/4staying/dsh-herdr-workbench) project. If it makes your day-to-day work smoother, a star on GitHub goes a long way.**
+**Project home:** [github.com/4staying/dsh-herdr-workbench](https://github.com/4staying/dsh-herdr-workbench)
 
 ---
 
@@ -74,7 +77,7 @@ herdr-workbench --screen <uuid> do pane.split:right
 
 ### 你的终端、你的 Agent，一个工作台就够了
 
-**Herdr 工作台把正在运行的 Herdr 终端、多机工作区与编码 Agent 带进 DeepSeek Harness — 无需启动新的终端服务器，也不用打断已经在跑的任务。**
+**dsh-herdr-workbench 是一个 DeepSeek Harness（DSH）插件，把正在运行的 Herdr 终端、多机工作区与编码 Agent 带进 DSH — 无需启动新的终端服务器，也不用打断已经在跑的任务。** 它通过官方 `hc` CLI 连接已有的 `herdr-core`，不是独立应用，也不会安装或替换 Herdr。
 
 无论你同时守着三台远端机器，还是一打编码 Agent，这里都是那个让你一眼看清全局、随时接管并继续推进工作的安静角落。
 
@@ -94,7 +97,7 @@ herdr-workbench --screen <uuid> do pane.split:right
 
 1. 在 DeepSeek Harness 左侧栏打开 **插件 → 添加插件 → 安装第三方插件**。
 2. 输入 npm 包名 **`dsh-herdr-workbench`**（本地开发也可以直接选择本项目的 `bundle/` 目录）。
-3. 在左侧栏找到 **Herdr 工作台**，准备好后点击 **连接现有 core**。
+3. 在左侧栏找到插件入口，准备好后点击 **连接现有 core**。
 
 首次打开不会自动在后台连接；接回终端永远由你决定。
 
@@ -129,9 +132,9 @@ herdr-workbench --screen <uuid> do pane.split:right
 
 #### 值得知道
 
-- 工作台专注终端与 Agent 编排，不包含文件树、Git / Worktree 面板或自定义换肤 — 终端本身和 DeepSeek Harness 已经足够胜任。
+- dsh-herdr-workbench 专注终端与 Agent 编排，不包含文件树、Git / Worktree 面板或自定义换肤 — 终端本身和 DeepSeek Harness 已经足够胜任。
 - 自定义构图里的未知 `Mod` 会原样保留数据，但不会执行。
 - **连接测试 core 之前：** 订阅可能转发其他机器的事件。请先确认测试 core 与路由已经隔离，再点击连接；不要用日常使用的 core 探测隔离性。
-- 兼容性围绕 DSH Desktop `>=0.2.2-rc.5` 设计。Herdr 工作台以 MIT 许可证发布；上游布局、键位、资源与第三方库的许可证收录在 `licenses/`。
+- 兼容性围绕 DSH Desktop `>=0.2.2-rc.5` 设计。dsh-herdr-workbench 以 MIT 许可证发布；上游布局、键位、资源与第三方库的许可证收录在 `licenses/`。
 
-**Herdr 工作台是 [dsh-herdr-workbench](https://github.com/4staying/dsh-herdr-workbench) 项目的一部分。如果它让你的日常工作更顺手，欢迎在 GitHub 点一颗星。**
+**项目主页：** [github.com/4staying/dsh-herdr-workbench](https://github.com/4staying/dsh-herdr-workbench)

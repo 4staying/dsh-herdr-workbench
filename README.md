@@ -1,12 +1,13 @@
 English | [简体中文](README.zh-CN.md)
 
-# Herdr Workbench for DeepSeek Harness
+# dsh-herdr-workbench
 
 Reattach and manage your running **Herdr** terminals and coding agents directly inside **DeepSeek Harness (DSH)**.
+It is a DeepSeek Harness plugin — not a standalone app and not a replacement for Herdr itself.
 
-No separate desktop app or new terminal server is needed—open **Herdr workbench** from the DSH sidebar to organize multi-machine Spaces, Tabs, and free-form split Panes while tracking all of your coding agents in real time.
+No separate desktop app or new terminal server is needed—open the **dsh-herdr-workbench** plugin from the DSH sidebar to organize multi-machine Spaces, Tabs, and free-form split Panes while tracking all of your coding agents in real time.
 
-![Herdr Workbench in DeepSeek Harness](docs/figure/hero_screenshot.jpg)
+![dsh-herdr-workbench in DeepSeek Harness](docs/figure/hero_screenshot.jpg)
 
 ---
 
@@ -32,11 +33,11 @@ No separate desktop app or new terminal server is needed—open **Herdr workbenc
 
 1. Open **Plugins → Add Plugin → Install Third-Party Plugin** in the DeepSeek Harness sidebar.
 2. Enter the npm package name **`dsh-herdr-workbench`** (for local development, select this project's `bundle/` directory instead).
-3. Once installed, the **Herdr workbench** icon appears in the sidebar.
+3. Once installed, the plugin icon appears in the sidebar.
 
 ### Connecting
 
-1. Click **Herdr workbench** in the sidebar (opening it for the first time does not automatically connect to any machine).
+1. Click the plugin in the sidebar (opening it for the first time does not automatically connect to any machine).
 2. Click **Connect to core** to reattach all machines, Spaces, and terminals from your existing `herdr-core`.
 
 ---
@@ -69,7 +70,7 @@ No separate desktop app or new terminal server is needed—open **Herdr workbenc
 
 ## Disconnecting vs. Closing (Safety Semantics)
 
-Herdr Workbench strictly separates **viewing** from **terminating** so long-running tasks stay safe:
+dsh-herdr-workbench strictly separates **viewing** from **terminating** so long-running tasks stay safe:
 
 | Action                                       | Effect                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |

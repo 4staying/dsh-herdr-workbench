@@ -1,12 +1,13 @@
 [English](README.md) | 简体中文
 
-# Herdr 工作台 for DeepSeek Harness
+# dsh-herdr-workbench
 
 在 **DeepSeek Harness (DSH)** 中直接接回并管理你机器上正在运行的 **Herdr** 终端与编码 Agent。
+它是一个 DeepSeek Harness 插件——不是独立客户端，也不会替换 Herdr 本身。
 
-无需额外打开独立桌面端，也无需新建终端服务器——在 DSH 左侧栏打开 **Herdr 工作台**，即可一站式组织多机空间（Space）、标签页（Tab）、自由分屏（Pane），并实时跟进所有编码 Agent 的运行进度。
+无需额外打开独立桌面端，也无需新建终端服务器——在 DSH 左侧栏打开 **dsh-herdr-workbench** 插件，即可一站式组织多机空间（Space）、标签页（Tab）、自由分屏（Pane），并实时跟进所有编码 Agent 的运行进度。
 
-![Herdr 工作台界面预览](docs/figure/hero_screenshot.jpg)
+![dsh-herdr-workbench 界面预览](docs/figure/hero_screenshot.jpg)
 
 ---
 
@@ -32,11 +33,11 @@
 
 1. 在 DeepSeek Harness 左侧栏打开 **插件 → 添加插件 → 安装第三方插件**。
 2. 输入 npm 包名 **`dsh-herdr-workbench`**（本地开发也可以直接选择本项目的 `bundle/` 目录）。
-3. 安装完成后，左侧栏会出现 **Herdr 工作台** 图标。
+3. 安装完成后，左侧栏会出现插件图标。
 
 ### 开始连接
 
-1. 点击左侧栏 **Herdr 工作台** 打开页面（首次打开不会主动连接任何机器）。
+1. 点击左侧栏的插件入口打开页面（首次打开不会主动连接任何机器）。
 2. 点击 **连接现有 core**，工作台会接回当前 `herdr-core` 中的全部机器、空间与终端。
 
 ---
@@ -69,7 +70,7 @@
 
 ## 断开与关闭的区别（安全说明）
 
-Herdr 工作台严格区分「查看」与「终止」，确保你的长任务安全可控：
+dsh-herdr-workbench 严格区分「查看」与「终止」，确保你的长任务安全可控：
 
 | 你的操作                           | 实际效果                                                                |
 | ---------------------------------- | ----------------------------------------------------------------------- |

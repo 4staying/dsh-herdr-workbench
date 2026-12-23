@@ -1,7 +1,7 @@
 {
   "name": "dsh-herdr-workbench",
-  "version": "0.5.6",
-  "description": "A Herdr terminal and agent workbench for DeepSeek Harness.",
+  "version": "0.5.7",
+  "description": "A DeepSeek Harness plugin for your existing Herdr terminals and coding agents.",
   "license": "MIT",
   "repository": {
     "type": "git",
