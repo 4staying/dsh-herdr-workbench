@@ -9,7 +9,7 @@ import {
   type MethodInput,
 } from "../protocol/index.ts";
 
-export const pkg = "@local/dsh-herdr-workbench";
+export const pkg = "dsh-herdr-workbench";
 export const ns = "herdrWorkbench";
 export const schemas = methodSchemas;
 export const uplink = wireUplinkSchema;

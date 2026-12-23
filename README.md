@@ -31,7 +31,7 @@ No separate desktop app or new terminal server is needed—open **Herdr workbenc
 ### Installing the Plugin
 
 1. Open **Plugins → Add Plugin → Install Third-Party Plugin** in the DeepSeek Harness sidebar.
-2. Select this project's `bundle/` directory (or provide the package path/URL) to install.
+2. Enter the npm package name **`dsh-herdr-workbench`** (for local development, select this project's `bundle/` directory instead).
 3. Once installed, the **Herdr workbench** icon appears in the sidebar.
 
 ### Connecting
@@ -112,3 +112,9 @@ A: You can disable or uninstall it directly from the DeepSeek Harness Plugins pa
 ---
 
 > For build, test, and architecture conventions, see [AGENTS.md](AGENTS.md) and [docs/PLAN.md](docs/PLAN.md).
+
+---
+
+## Releasing to npm (maintainers)
+
+Releases are built and published by GitHub Actions. Update the version in `package.json`, `package-lock.json`, `bundle/package.json`, and `src/frontend/host-env.ts`, push the matching `vX.Y.Z` tag, then publish a GitHub Release. The `release.yml` workflow builds the Vite bundle, runs checks, attaches the release assets, and publishes `dsh-herdr-workbench` to npm with Trusted Publishing (OIDC) and provenance. You can also dispatch the workflow manually from `main` to publish the current version. No long-lived npm token is required.

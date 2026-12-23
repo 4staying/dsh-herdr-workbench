@@ -18,7 +18,7 @@ const NODE_EXTERNALS: (string | RegExp)[] = [
 ];
 
 const CLIENT_BANNER =
-  "window.__ModuleLoader__.load({id:'@local/dsh-herdr-workbench',factory(require){const module={exports:{}};const exports=module.exports;";
+  "window.__ModuleLoader__.load({id:'dsh-herdr-workbench',factory(require){const module={exports:{}};const exports=module.exports;";
 const CLIENT_FOOTER = "return module.exports;}});";
 
 const CHROME_128_TARGETS = { chrome: 128 << 16 };

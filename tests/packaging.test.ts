@@ -9,7 +9,9 @@ const root = "bundle";
 const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 
 test("bundle manifest exports every runtime file the DSH loader requests", async () => {
-  assert.equal(manifest.name, "@local/dsh-herdr-workbench");
+  assert.equal(manifest.name, "dsh-herdr-workbench");
+  assert.equal(manifest.private, undefined);
+  assert.equal(manifest.publishConfig?.access, "public");
   assert.equal(manifest.type, "module");
   assert.equal(manifest.engines?.dsh, ">=0.2.2-rc.5");
   assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
@@ -28,16 +30,13 @@ test("bundle manifest exports every runtime file the DSH loader requests", async
   ])
     assert.ok(existsSync(join(root, file)), `missing ${file}`);
   const patch = await readFile(join(root, manifest.dsh.bundle.patch), "utf8");
-  assert.match(patch, /@local\/dsh-herdr-workbench/);
+  assert.match(patch, /name:\s*["']?dsh-herdr-workbench["']?/);
   assert.match(patch, /id:\s*herdr-workbench/);
 });
 
 test("client bundle is a self-contained lazy CJS factory exporting the plugin", async () => {
   const source = await readFile(join(root, "dist/client.js"), "utf8");
-  assert.match(
-    source,
-    /__ModuleLoader__\.load\(\{id:'@local\/dsh-herdr-workbench',factory\(require\)/,
-  );
+  assert.match(source, /__ModuleLoader__\.load\(\{id:'dsh-herdr-workbench',factory\(require\)/);
   assert.match(source, /return module\.exports;\}\}\);\s*$/);
   // The loader supplies React; everything else is bundled, so no bare ESM import survives.
   assert.ok(!/^\s*import\s+[^("]/m.test(source), "bundle still contains static imports");

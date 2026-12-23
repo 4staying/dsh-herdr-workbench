@@ -31,7 +31,7 @@
 ### 安装插件
 
 1. 在 DeepSeek Harness 左侧栏打开 **插件 → 添加插件 → 安装第三方插件**。
-2. 选择本插件的 `bundle/` 目录（或填写对应的包地址）完成安装。
+2. 输入 npm 包名 **`dsh-herdr-workbench`**（本地开发也可以直接选择本项目的 `bundle/` 目录）。
 3. 安装完成后，左侧栏会出现 **Herdr 工作台** 图标。
 
 ### 开始连接
@@ -112,3 +112,9 @@ A：在 DeepSeek Harness「插件」页面即可直接停用或卸载，不会�
 ---
 
 > 开发者构建、测试规范与架构约定请参阅 [AGENTS.md](AGENTS.md) 与 [docs/PLAN.md](docs/PLAN.md)。
+
+---
+
+## 发布到 npm（维护者）
+
+发布由 GitHub Actions 完成。先同步 `package.json`、`package-lock.json`、`bundle/package.json` 与 `src/frontend/host-env.ts` 中的版本号，推送对应的 `vX.Y.Z` 标签，然后发布 GitHub Release。`release.yml` 工作流会执行 Vite 构建与全部检查、上传 Release 附件，并通过 Trusted Publishing（OIDC）与 provenance 将 `dsh-herdr-workbench` 发布到 npm。也可以在 `main` 上手动触发工作流，发布当前版本；全程不需要长期有效的 npm token。

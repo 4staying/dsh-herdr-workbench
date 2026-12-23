@@ -1,9 +1,19 @@
 {
-  "name": "@local/dsh-herdr-workbench",
-  "version": "0.5.3",
+  "name": "dsh-herdr-workbench",
+  "version": "0.5.4",
   "description": "A Herdr terminal and agent workbench for DeepSeek Harness.",
-  "repository": "https://github.com/4staying/dsh-herdr-workbench",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/4staying/dsh-herdr-workbench.git",
+    "directory": "bundle"
+  },
+  "homepage": "https://github.com/4staying/dsh-herdr-workbench#readme",
+  "bugs": {
+    "url": "https://github.com/4staying/dsh-herdr-workbench/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "herdr-workbench": "./dist/herdr-cli.js"
