@@ -74,7 +74,7 @@ test("display metadata, icon and licenses are present and valid", async () => {
   assert.ok(existsSync(join(root, "LICENSE")), "missing bundle MIT LICENSE");
   const cli = await readFile(join(root, "dist/herdr-cli.js"), "utf8");
   assert.match(cli.split("\n")[0], /^#!\/usr\/bin\/env node/);
-  assert.equal(manifest.bin["herdr-workbench"], "./dist/herdr-cli.js");
+  assert.equal(manifest.bin["herdr-workbench"], "dist/herdr-cli.js");
   assert.ok(
     (await readdir(join(root, "dist"))).every(
       (f: string) => f.endsWith(".js") || f.endsWith(".map"),

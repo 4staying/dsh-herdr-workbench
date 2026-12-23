@@ -17,7 +17,7 @@
   },
   "type": "module",
   "bin": {
-    "herdr-workbench": "./dist/herdr-cli.js"
+    "herdr-workbench": "dist/herdr-cli.js"
   },
   "engines": {
     "dsh": ">=0.2.2-rc.5"
