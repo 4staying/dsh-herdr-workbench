@@ -29,11 +29,15 @@
 - 已安装 **DeepSeek Harness Desktop**（`>=0.2.2-rc.5`）
 - 本机已安装兼容的 Herdr 客户端 `hc`（generation 1，版本 ≥ `0.1.11`）及运行中的 `herdr-core`
 
-### 安装插件
+### 从 npm 安装
 
-1. 在 DeepSeek Harness 左侧栏打开 **插件 → 添加插件 → 安装第三方插件**。
-2. 输入 npm 包名 **`dsh-herdr-workbench`**（本地开发也可以直接选择本项目的 `bundle/` 目录）。
-3. 安装完成后，左侧栏会出现插件图标。
+`dsh-herdr-workbench` 已发布到 npm（[包页面](https://www.npmjs.com/package/dsh-herdr-workbench)）。
+
+1. 在 DeepSeek Harness 左侧栏打开 **插件**，点击 **添加插件**。
+2. 在包名输入框中填写 **`dsh-herdr-workbench`**，点击 **安装**。
+3. 从左侧栏打开插件，并点击 **连接现有 core**。
+
+无需克隆仓库或手动构建。本地开发时，可在同一个对话框中选择本项目的 `bundle/` 目录代替包名。如果镜像源暂时还查不到这个包，请把 **安装源** 切换到 npm 官方源。
 
 ### 开始连接
 
@@ -113,12 +117,6 @@ A：在 DeepSeek Harness「插件」页面即可直接停用或卸载，不会�
 ---
 
 > 开发者构建、测试规范与架构约定请参阅 [AGENTS.md](AGENTS.md) 与 [docs/PLAN.md](docs/PLAN.md)。
-
----
-
-## 发布到 npm（维护者）
-
-发布由 GitHub Actions 完成。先同步 `package.json`、`package-lock.json`、`bundle/package.json` 与 `src/frontend/host-env.ts` 中的版本号，推送对应的 `vX.Y.Z` 标签，然后发布 GitHub Release。`release.yml` 工作流会执行 Vite 构建与全部检查、上传 Release 附件，并通过 Trusted Publishing（OIDC）与 provenance 将 `dsh-herdr-workbench` 发布到 npm。也可以在 `main` 上手动触发工作流，发布当前版本；全程不需要长期有效的 npm token。
 
 ---
 

@@ -23,13 +23,13 @@ Whether you're juggling three remote machines or a dozen agents, the plugin give
 - **Machine management without the busywork.** Review machines, add or rename them, get sign-in guidance, and check `herdr-core` versions through the official `hc` CLI.
 - **No extra moving parts.** No separate desktop app, no extra terminal server, no SSH daemon, no chat session required. Just your existing `herdr-core` and `hc`.
 
-#### Install in under a minute
+#### Install from npm in under a minute
 
 **Requirements:** DeepSeek Harness Desktop `>=0.2.2-rc.5`, the `hc` CLI (generation 1, `>=0.1.11`), and a running `herdr-core`.
 
-1. Open **Plugins → Add plugin → Install third-party plugin** in DeepSeek Harness.
-2. Enter the npm package name **`dsh-herdr-workbench`** (or choose this project's `bundle/` directory for local development).
-3. Find the plugin in the sidebar and click **Connect to core** when you're ready.
+1. In DeepSeek Harness, open **Plugins → Add plugin**. If a mirror doesn't have the package yet, switch **Install source** to the official npm registry.
+2. Enter the npm package name **`dsh-herdr-workbench`** and click **Install** (or choose this project's `bundle/` directory for local development).
+3. Open the plugin from the sidebar and click **Connect to core** when you're ready.
 
 First open never connects in the background. Reattaching is always your call.
 
@@ -91,13 +91,13 @@ herdr-workbench --screen <uuid> do pane.split:right
 - **机器管理不必再折腾。** 通过官方 `hc` 工具查看机器列表、新增或重命名机器、获取登录指引，并检查 `herdr-core` 版本。
 - **不多任何一个进程。** 不需要独立桌面端、额外终端服务器、SSH 守护进程，也不需要聊天 Session；复用你已有的 `herdr-core` 与 `hc`。
 
-#### 一分钟安装
+#### 一分钟从 npm 安装
 
 **使用前提：** DeepSeek Harness Desktop `>=0.2.2-rc.5`、`hc` 命令行工具（generation 1，`>=0.1.11`）以及运行中的 `herdr-core`。
 
-1. 在 DeepSeek Harness 左侧栏打开 **插件 → 添加插件 → 安装第三方插件**。
-2. 输入 npm 包名 **`dsh-herdr-workbench`**（本地开发也可以直接选择本项目的 `bundle/` 目录）。
-3. 在左侧栏找到插件入口，准备好后点击 **连接现有 core**。
+1. 在 DeepSeek Harness 左侧栏打开 **插件**，点击 **添加插件**。如果镜像源暂时没有这个包，可把 **安装源** 切换到 npm 官方源。
+2. 在包名输入框中填写 **`dsh-herdr-workbench`**，点击 **安装**（本地开发也可以直接选择本项目的 `bundle/` 目录）。
+3. 从左侧栏打开插件，准备好后点击 **连接现有 core**。
 
 首次打开不会自动在后台连接；接回终端永远由你决定。
 

@@ -71,13 +71,13 @@ Context worth knowing before touching adapters, DSH integration, styles, or xter
 - **Zero-copy & wire hot paths**:
   - `HerdrBackend.attach` and `pasteFileBytes` operate on native `Uint8Array` with zero base64 overhead. `DirectBackendTransport` keeps that zero-copy path end-to-end; base64 encoding happens only at JSON wire boundaries (`WireBackendAdapter` / `WireClientTransport` via `src/adapters/codec.ts`).
   - `src/backend/wire.ts` coalesces queued burst chunks up to 64 KiB, and `src/frontend/surface/coalescer.ts` + `src/frontend/model/warm-pool.ts` keep background tabs warm without blocking foreground frames. Preserve these paths when refactoring.
-  - CI runs on Node 22 (`.github/workflows/release.yml`), so `src/adapters/codec.ts` must keep its Node `Buffer` SIMD and `btoa`/`atob` fallbacks alongside native `Uint8Array.toBase64`/`fromBase64`.
+  - CI runs on Node 22 and 24, and the release workflow uses Node 24 for npm Trusted Publishing, so `src/adapters/codec.ts` must keep its Node `Buffer` SIMD and `btoa`/`atob` fallbacks alongside native `Uint8Array.toBase64`/`fromBase64`.
 - **DSH compatibility, Typert runtime loading & releases**:
   - Keep `bundle/package.json` `engines.dsh` as a lower-bound semver range (`>=0.2.2-rc.5`), never an exact pinned version. DSH checks `engines.dsh` with `semver.satisfies(..., { includePrerelease: true })`, and an own `engines.dsh` decides compatibility alone (ignoring `peerDependencies`).
   - Keep `"@deepseek-ai/dsh-typert-protocol": "*"` declared in `bundle/package.json` `peerDependencies` with `peerDependenciesMeta.*.optional: true` so DSH's `ProfileRuntimeResolution` routes it in linked-directory installs without failing standalone package installs.
   - In `src/dsh/service.ts`, resolve `@deepseek-ai/dsh-typert-protocol` via native ESM `import()` first (routed by DSH's runtime resolver regardless of ASAR/process layout), then multi-anchor `createRequire().resolve()`, and finally the built-in structural Cordis/Typert fallback (`Symbol.for("cordis.*")`, `typertRemote`, `@deepseek-ai/dsh-typert-protocol/remote-methods`, `isDSHRemoteError`). Do not hard-fail module import on Desktop ASAR paths.
   - When bumping a release version, keep `package.json`, `package-lock.json`, `bundle/package.json`, and `src/frontend/host-env.ts` in sync before pushing tag `vX.Y.Z` and publishing the GitHub Release (which triggers `.github/workflows/release.yml`).
-  - `bundle/` is the public npm package `dsh-herdr-workbench` (not the private workspace root). Publishing runs in `.github/workflows/release.yml` after the Vite build, tests, and packing: on a published release, or a manual dispatch from `main`, it runs `npm publish --access public --provenance` from `bundle/` using npm Trusted Publishing (OIDC via `id-token: write`). The trusted-publisher record on npmjs.com must name this repository and workflow file `release.yml`; no long-lived `NPM_TOKEN` is stored. The first publish of a new package name must be done separately (trusted publishing needs an existing package), after which the npm settings page can be configured.
+  - `bundle/` is the public npm package `dsh-herdr-workbench` (the workspace root is private). See Section 5 for the npm release flow and Trusted Publishing setup.
 - **Client bundle externalization**: `bundle/dist/client.js` is built as a self-contained CJS factory where only `react` is external. Do not runtime-import `@deepseek-ai/dsh-client-ui-primitives` or other DSH client packages; rely on DSH CSS variables (`--dsw-alias-*`, `--dsw-specific-*`, `--dsh-frame-*`) instead.
 - **Cordis disposal & uninstall**:
   - On the host (`src/dsh/service.ts` -> `src/backend/service.ts`), active `@Remote({ mode: "stream" })` handlers (`watch`, `attach`, `screen`) combine the request `signal` with `HerdrBackend`'s disposal `AbortController`, and teardown disposes `ScreenBus` + `HerdrHost` so streams and timers exit immediately on plugin disable/uninstall.
@@ -93,3 +93,15 @@ Context worth knowing before touching adapters, DSH integration, styles, or xter
   - `@xterm/addon-fit` computes height from `parentElement`'s border-box without subtracting its padding — keeping padding on `.hd-term-stage` rather than `.hd-term-host` prevents bottom-row clipping.
   - `tests/i18n.test.ts` forbids hardcoded CJK strings outside `src/frontend/i18n.ts` and `src/frontend/model/labels.ts`.
 - **Layout compatibility**: Shared `herdr-app` layout documents (`doc.get` / `doc.set` CAS) round-trip with upstream clients, so unknown fields and unknown Mod pane nodes should be preserved. Note that `tests/layout-chrome.test.ts` asserts parity between `src/frontend/layout/shipped.ts` and `src/assets/herdr/layouts/*.json`.
+
+---
+
+## 5. Releasing to npm
+
+`bundle/` is the public npm package `dsh-herdr-workbench`; the root workspace is private. The package is built by Vite into `bundle/dist/` and published from `bundle/`, not from the repository root.
+
+1. Keep `package.json`, `package-lock.json`, `bundle/package.json`, and `src/frontend/host-env.ts` on the same version.
+2. Push the matching `vX.Y.Z` tag and publish a GitHub Release. Alternatively, run `.github/workflows/release.yml` manually on `main` to publish the current version.
+3. The workflow builds and verifies the commit with `npm ci`, syncs the bundle version from a semver release tag, rejects a tag/bundle version mismatch, runs `npm run build`, `npm run typecheck`, Vitest and bundle syntax checks, packs the tarball/ZIP, uploads the workflow artifact and GitHub Release assets, and then runs `npm publish --access public --provenance` from `bundle/`.
+
+npm authenticates the workflow with **Trusted Publishing** (OIDC via `id-token: write`), not a stored token. The npm Trusted Publisher record names this repository (`4staying/dsh-herdr-workbench`) and workflow file `release.yml`, with `npm publish` and `npm stage publish` allowed. No long-lived `NPM_TOKEN` is stored in GitHub. A manual dispatch from a branch other than `main` does not run the publish step. A new package name must first be claimed by a separate publish before a Trusted Publisher can be configured; `dsh-herdr-workbench` is already claimed and its trusted publisher is configured.
