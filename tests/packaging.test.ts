@@ -1,9 +1,10 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { readFile, stat, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, readdir, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 
 const root = "bundle";
 const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -80,6 +81,19 @@ test("display metadata, icon and licenses are present and valid", async () => {
       (f: string) => f.endsWith(".js") || f.endsWith(".map"),
     ),
   );
+});
+
+test("herdr-workbench CLI runs when invoked through an npm-style bin symlink", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "herdr-cli-bin-"));
+  try {
+    const link = join(dir, "herdr-workbench");
+    await symlink(join(process.cwd(), "bundle/dist/herdr-cli.js"), link);
+    const out = spawnSync(process.execPath, [link, "--help"], { encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /DSH Herdr workbench CLI/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("runtime code never embeds credentials, development paths, or test hooks", async () => {

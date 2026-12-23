@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // One authenticated DSH Peer per invocation. No profiles, browser storage, keychains, or hc subprocesses.
 import { randomUUID } from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expandBinding } from "../src/frontend/model/keymap.ts";
 
 const usage = `DSH Herdr workbench CLI (Node 24+)
@@ -267,7 +268,17 @@ export async function runCli(
     peer.close();
   }
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+/** A main check that also works when npm runs the package through its .bin symlink. */
+function isMainModule(entry: string | undefined, moduleUrl: string): boolean {
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(entry).href === moduleUrl;
+  }
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
   process.once("SIGTERM", () => stop.abort());
