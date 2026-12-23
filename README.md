@@ -118,3 +118,9 @@ A: You can disable or uninstall it directly from the DeepSeek Harness Plugins pa
 ## Releasing to npm (maintainers)
 
 Releases are built and published by GitHub Actions. Update the version in `package.json`, `package-lock.json`, `bundle/package.json`, and `src/frontend/host-env.ts`, push the matching `vX.Y.Z` tag, then publish a GitHub Release. The `release.yml` workflow builds the Vite bundle, runs checks, attaches the release assets, and publishes `dsh-herdr-workbench` to npm with Trusted Publishing (OIDC) and provenance. You can also dispatch the workflow manually from `main` to publish the current version. No long-lived npm token is required.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

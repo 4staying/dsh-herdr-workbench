@@ -118,3 +118,9 @@ A：在 DeepSeek Harness「插件」页面即可直接停用或卸载，不会�
 ## 发布到 npm（维护者）
 
 发布由 GitHub Actions 完成。先同步 `package.json`、`package-lock.json`、`bundle/package.json` 与 `src/frontend/host-env.ts` 中的版本号，推送对应的 `vX.Y.Z` 标签，然后发布 GitHub Release。`release.yml` 工作流会执行 Vite 构建与全部检查、上传 Release 附件，并通过 Trusted Publishing（OIDC）与 provenance 将 `dsh-herdr-workbench` 发布到 npm。也可以在 `main` 上手动触发工作流，发布当前版本；全程不需要长期有效的 npm token。
+
+---
+
+## 许可证
+
+本项目基于 [MIT 许可证](LICENSE) 发布。

@@ -64,7 +64,7 @@ herdr-workbench --screen <uuid> do pane.split:right
 - The workbench is a terminal and agent orchestration layer. It does not ship a file tree, Git/worktree panel, or custom themes — the terminal and DeepSeek Harness already have you covered.
 - Unknown `Mod` entries in custom layouts are preserved as data but not executed.
 - **Before connecting a test core:** subscriptions can forward events from other machines. Only connect after you have confirmed the test core and its routes are isolated; don't probe your everyday core to prove isolation.
-- Compatibility is designed around DSH Desktop `>=0.2.2-rc.5`. Third-party licenses for upstream layouts, keymaps, assets, and libraries are included in `licenses/`.
+- Compatibility is designed around DSH Desktop `>=0.2.2-rc.5`. Herdr Workbench is released under the MIT License; third-party licenses for upstream layouts, keymaps, assets, and libraries are included in `licenses/`.
 
 **Herdr Workbench is part of the [dsh-herdr-workbench](https://github.com/4staying/dsh-herdr-workbench) project. If it makes your day-to-day work smoother, a star on GitHub goes a long way.**
 
@@ -132,6 +132,6 @@ herdr-workbench --screen <uuid> do pane.split:right
 - 工作台专注终端与 Agent 编排，不包含文件树、Git / Worktree 面板或自定义换肤 — 终端本身和 DeepSeek Harness 已经足够胜任。
 - 自定义构图里的未知 `Mod` 会原样保留数据，但不会执行。
 - **连接测试 core 之前：** 订阅可能转发其他机器的事件。请先确认测试 core 与路由已经隔离，再点击连接；不要用日常使用的 core 探测隔离性。
-- 兼容性围绕 DSH Desktop `>=0.2.2-rc.5` 设计。上游布局、键位、资源与第三方库的许可证收录在 `licenses/`。
+- 兼容性围绕 DSH Desktop `>=0.2.2-rc.5` 设计。Herdr 工作台以 MIT 许可证发布；上游布局、键位、资源与第三方库的许可证收录在 `licenses/`。
 
 **Herdr 工作台是 [dsh-herdr-workbench](https://github.com/4staying/dsh-herdr-workbench) 项目的一部分。如果它让你的日常工作更顺手，欢迎在 GitHub 点一颗星。**

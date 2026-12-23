@@ -2,6 +2,7 @@
   "name": "dsh-herdr-workbench",
   "version": "0.5.4",
   "description": "A Herdr terminal and agent workbench for DeepSeek Harness.",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/4staying/dsh-herdr-workbench.git",
@@ -45,6 +46,7 @@
     "icon.svg",
     "locale",
     "licenses",
+    "LICENSE",
     "README.md"
   ],
   "dsh": {

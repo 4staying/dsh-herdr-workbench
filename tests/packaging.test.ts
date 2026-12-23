@@ -12,6 +12,7 @@ test("bundle manifest exports every runtime file the DSH loader requests", async
   assert.equal(manifest.name, "dsh-herdr-workbench");
   assert.equal(manifest.private, undefined);
   assert.equal(manifest.publishConfig?.access, "public");
+  assert.equal(manifest.license, "MIT");
   assert.equal(manifest.type, "module");
   assert.equal(manifest.engines?.dsh, ">=0.2.2-rc.5");
   assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
@@ -70,6 +71,7 @@ test("display metadata, icon and licenses are present and valid", async () => {
   assert.ok((await stat(join(root, "icon.svg"))).size <= 256 * 1024);
   for (const file of ["Herdr-Apache-2.0.txt", "xterm.txt", "Zod.txt"])
     assert.ok(existsSync(join(root, "licenses", file)), `missing license ${file}`);
+  assert.ok(existsSync(join(root, "LICENSE")), "missing bundle MIT LICENSE");
   const cli = await readFile(join(root, "dist/herdr-cli.js"), "utf8");
   assert.match(cli.split("\n")[0], /^#!\/usr\/bin\/env node/);
   assert.equal(manifest.bin["herdr-workbench"], "./dist/herdr-cli.js");
