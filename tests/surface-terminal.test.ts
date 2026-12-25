@@ -17,6 +17,12 @@ import {
 } from "../src/frontend/surface/terminal-tools.ts";
 import { oscClipboard, terminalClipboard } from "../src/frontend/surface/clipboard.ts";
 import { sendKey, terminalShortcut } from "../src/frontend/surface/keys.ts";
+import {
+  adaptSgrParams,
+  LightSgrAdapter,
+  mapLightSurfaceBg,
+} from "../src/frontend/surface/sgr-adapt.ts";
+import { KittyFramer } from "../src/frontend/surface/kitty-graphics.ts";
 const write = (t: Terminal, b: string | Uint8Array) => new Promise<void>((r) => t.write(b, r));
 
 test("real xterm restores split UTF8, grid, cursor, alternate TUI and distinguishes engine replies from typing", async () => {
@@ -242,4 +248,280 @@ test("hexOf parses #hex, rgb/rgba, and Chromium CSS Color 4 color(srgb ...) outp
   assert.equal(hexOf("transparent", "#181b21"), "#181b21");
   assert.ok(colorLuminance("#f7f7f7") > 0.5);
   assert.ok(colorLuminance("#181b21") < 0.1);
+});
+
+test("LightSgrAdapter lifts dark truecolor backgrounds by hue without touching foregrounds", () => {
+  const dec = new TextDecoder();
+  const adapt = (s: string, enabled = true) => {
+    const a = new LightSgrAdapter(enabled);
+    return dec.decode(a.push(new TextEncoder().encode(s))) + dec.decode(a.flush());
+  };
+  const sample =
+    "\x1b[48;2;4;71;0;38;2;230;219;116m+ added\x1b[0m" +
+    "\x1b[48;2;92;2;0;38;2;248;248;242m- removed\x1b[0m" +
+    "\x1b[48;2;50;50;50;38;2;177;185;249m❯ prompt\x1b[0m" +
+    "\x1b[48;2;0;0;0m■\x1b[49m\x1b[38;2;255;255;255mW";
+  const out = adapt(sample);
+  assert.ok(
+    out.includes("\x1b[48;2;210;251;208;38;2;230;219;116m+ added"),
+    "bg mapped, fg untouched",
+  );
+  assert.ok(out.includes("\x1b[48;2;251;209;208;38;2;248;248;242m- removed"));
+  assert.ok(out.includes("\x1b[48;2;230;230;230;38;2;177;185;249m❯ prompt"));
+  assert.ok(out.includes("\x1b[48;2;0;0;0m■"), "pure black fill preserved");
+  assert.ok(out.includes("\x1b[38;2;255;255;255mW"), "pure white text untouched");
+
+  // Arbitrary app palettes (not from any fixed list) map to same-hue pastels; mapping is idempotent.
+  for (const [r, g, b] of [
+    [40, 10, 70], // dark purple
+    [16, 24, 39], // dark navy
+    [0, 60, 90], // dark teal
+  ] as const) {
+    const mapped = mapLightSurfaceBg(r, g, b)!;
+    assert.ok(mapped !== null);
+    const input = `\x1b[48;2;${r};${g};${b}mX`;
+    const once = adapt(input);
+    assert.equal(once, `\x1b[48;2;${mapped.join(";")}mX`);
+    assert.equal(adapt(once), once, "idempotent on light backgrounds");
+  }
+  assert.equal(mapLightSurfaceBg(0, 0, 0), null);
+  assert.equal(mapLightSurfaceBg(240, 240, 240), null);
+
+  // Token walker must never confuse fg RGB channels or 256-color indices with bg mode 48.
+  assert.equal(adaptSgrParams("38;2;1;2;48"), null);
+  assert.equal(adaptSgrParams("38;5;48"), null);
+  assert.equal(adaptSgrParams("58;2;4;71;0"), null, "underline color is not background");
+  assert.equal(adaptSgrParams("38;5;48;48;2;4;71;0"), "38;5;48;48;2;210;251;208");
+  assert.equal(adaptSgrParams("48;2;999;0;0"), null);
+
+  // Byte-identical across every split point, including inside CSI params.
+  const bytes = new TextEncoder().encode(sample + "中文\x1b[?1000h\x1b]0;48;2;4;71;0\x07");
+  for (let cut = 0; cut <= bytes.length; cut++) {
+    const a = new LightSgrAdapter(true);
+    const joined = concatForTest(a.push(bytes.subarray(0, cut)), a.push(bytes.subarray(cut)));
+    assert.equal(
+      dec.decode(joined) + dec.decode(a.flush()),
+      adapt(sample) + "中文\x1b[?1000h\x1b]0;48;2;4;71;0\x07",
+    );
+  }
+
+  // Dark surfaces and toggling off mid-sequence never rewrite or drop bytes.
+  assert.equal(adapt(sample, false), sample);
+  const off = new LightSgrAdapter(true);
+  off.push(new TextEncoder().encode("\x1b[48;2;4;71"));
+  off.enabled = false;
+  const rest = dec.decode(off.push(new TextEncoder().encode(";0mhi")));
+  assert.equal(rest, "\x1b[48;2;4;71;0mhi");
+  assert.equal(adaptSgrParams("38;5;123"), null);
+  assert.equal(adaptSgrParams("4:3"), null);
+});
+
+test("LightSgrAdapter never touches OSC/DCS/APC payloads, even with ST splits or BEL", () => {
+  const dec = new TextDecoder(),
+    enc = new TextEncoder();
+  const run = (b: Uint8Array) => {
+    const a = new LightSgrAdapter(true);
+    return concatForTest(a.push(b), a.flush());
+  };
+  const sgr = "\x1b[48;2;4;71;0m";
+  const mapped = "\x1b[48;2;210;251;208m";
+  // String payloads carry SGR-looking numbers, URLs and base64 (never raw ESC, which in VT
+  // semantics terminates the string). None of their bytes may be altered.
+  const inner = "48;2;4;71;0,38;2;177;185;249;x%1b[48;2;4;71;0m";
+  const stream =
+    "\x1b]8;;https://example.test/?q=" +
+    inner +
+    "\x1b\\link\x1b]8;;\x07" +
+    "\x1b]52;c;QUIzREVG" +
+    inner +
+    "\x07" +
+    "\x1b_Ga=T,f=32;" +
+    inner +
+    "\x1b\\" +
+    sgr +
+    "ok" +
+    "\x1bP1$r" +
+    inner +
+    "\x1b\\";
+  const expected = stream.replace(sgr + "ok", mapped + "ok");
+  const bytes = enc.encode(stream);
+  assert.equal(dec.decode(run(bytes)), expected);
+  // Split at every byte offset: including inside OSC ST (ESC \), CSI params and APC payload.
+  for (let cut = 0; cut <= bytes.length; cut++) {
+    const a = new LightSgrAdapter(true);
+    const joined = concatForTest(a.push(bytes.subarray(0, cut)), a.push(bytes.subarray(cut)));
+    assert.equal(dec.decode(concatForTest(joined, a.flush())), expected, `cut=${cut}`);
+  }
+
+  // Per xterm/VT semantics an ESC inside an OSC aborts the string: a following CSI is real SGR
+  // (verified against real xterm, which paints 48;2;4;71;0 there).
+  assert.equal(
+    dec.decode(run(enc.encode("\x1b]0;title" + sgr + "x"))),
+    "\x1b]0;title" + mapped + "x",
+  );
+
+  // Large base64-like APC stream with no ESC passes byte-identical in chunks without payload buffering.
+  const big = "\x1b_G" + "QUJDREVGRw".repeat(16384) + "\x1b\\" + sgr;
+  const bigBytes = enc.encode(big);
+  const a = new LightSgrAdapter(true);
+  const chunks: Uint8Array[] = [];
+  for (let off = 0; off < bigBytes.length; off += 4096)
+    chunks.push(a.push(bigBytes.subarray(off, Math.min(bigBytes.length, off + 4096))));
+  chunks.push(a.flush());
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const joined = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    joined.set(c, off);
+    off += c.length;
+  }
+  assert.equal(dec.decode(joined), big.replace(sgr, mapped));
+});
+
+function concatForTest(a: Uint8Array, b: Uint8Array) {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a, 0);
+  out.set(b, a.length);
+  return out;
+}
+
+test("LightSgrAdapter output lands in real xterm cells with light backgrounds", async () => {
+  const term = new xterm.Terminal({
+    allowProposedApi: true,
+    cols: 40,
+    rows: 3,
+    logLevel: "off",
+    theme: { background: "#e4e8ee", foreground: "#1f2328" },
+  });
+  try {
+    const adapter = new LightSgrAdapter(true);
+    const raw = new TextEncoder().encode(
+      "\x1b[48;2;4;71;0m+ ok\x1b[0m\r\n\x1b[48;2;92;2;0m- no\x1b[0m",
+    );
+    await write(term, adapter.push(raw));
+    const c0 = term.buffer.active.getLine(0)!.getCell(0)!;
+    const c1 = term.buffer.active.getLine(1)!.getCell(0)!;
+    assert.equal(c0.isBgRGB(), true);
+    assert.equal(c1.isBgRGB(), true);
+    assert.equal(c0.getBgColor(), (210 << 16) | (251 << 8) | 208);
+    assert.equal(c1.getBgColor(), (251 << 16) | (209 << 8) | 208);
+  } finally {
+    term.dispose();
+  }
+});
+
+test("LightSgrAdapter handles adjacent ESC sequences and composes cleanly with KittyFramer", () => {
+  const dec = new TextDecoder(),
+    enc = new TextEncoder();
+  // ESC ESC [ ... m: first ESC is cancelled, second starts a real SGR — must still be adapted.
+  assert.equal(
+    dec.decode(new LightSgrAdapter(true).push(enc.encode("\x1b\x1b[48;2;4;71;0mA"))),
+    "\x1b\x1b[48;2;210;251;208mA",
+  );
+
+  // Feed an interleaved Kitty APC image + SGR + text stream in 1-byte chunks through
+  // LightSgrAdapter and then KittyFramer; graphics commands and text must both survive intact.
+  const apc1 = "\x1b_Ga=T,f=24,t=d,s=1,v=1;" + "QUJD".repeat(30) + "\x1b\\";
+  const apc2 = "\x1b_Gm=1;" + "REVG".repeat(20) + "\x1b\\";
+  const sgr = "\x1b[48;2;4;71;0m",
+    mapped = "\x1b[48;2;210;251;208m";
+  const input = "pre" + apc1 + sgr + "mid" + apc2 + "post\x1b[0m";
+  const expectedLiteral = input.replace(apc1, "").replace(apc2, "").replace(sgr, mapped);
+
+  for (const step of [1, 2, 3, 5, 17]) {
+    const adapter = new LightSgrAdapter(true);
+    const framer = new KittyFramer();
+    const bytes = enc.encode(input);
+    const literals: Uint8Array[] = [];
+    const graphics: string[] = [];
+    let litLen = 0;
+    for (let off = 0; off < bytes.length; off += step) {
+      for (const f of framer.feed(
+        adapter.push(bytes.subarray(off, Math.min(bytes.length, off + step))),
+      )) {
+        if (f instanceof Uint8Array) {
+          literals.push(f);
+          litLen += f.length;
+        } else graphics.push(f.graphics);
+      }
+    }
+    for (const f of framer.feed(adapter.flush())) {
+      if (f instanceof Uint8Array) {
+        literals.push(f);
+        litLen += f.length;
+      } else graphics.push(f.graphics);
+    }
+    const lit = new Uint8Array(litLen);
+    let pos = 0;
+    for (const l of literals) {
+      lit.set(l, pos);
+      pos += l.length;
+    }
+    assert.equal(dec.decode(lit), expectedLiteral, `literal stream mismatch at step=${step}`);
+    assert.equal(
+      graphics.join(""),
+      apc1.replace("\x1b_G", "").replace("\x1b\\", "") +
+        apc2.replace("\x1b_G", "").replace("\x1b\\", ""),
+      `kitty payload mismatch at step=${step}`,
+    );
+  }
+});
+
+test("LightSgrAdapter stays in sync across aborted CSIs and embedded control bytes", async () => {
+  const dec = new TextDecoder(),
+    enc = new TextEncoder();
+  const sgr = "\x1b[48;2;4;71;0m",
+    mapped = "\x1b[48;2;210;251;208m";
+  // Verified against real xterm: incomplete CSI aborted by ESC/CAN/SUB, plus C0/DEL bytes
+  // inside CSI that execute/ignore without terminating the CSI.
+  const cases: Array<[string, string]> = [
+    ["\x1b[\x1b[", sgr + "A"],
+    ["\x1b[48;2;9;\x1b[", sgr + "B"],
+    ["\x1b[48;2;9;\x18\x1b[", sgr + "C"],
+    ["\x1b[48;2;9;\x1a\x1b[", sgr + "D"],
+    ["\x1b[48;2;4;\x0771;0m", sgr + "E"],
+    ["\x1b[48;2;4;\x0d71;0m", sgr + "F"],
+    ["\x1b[48;2;4;\x7f71;0m", sgr + "G"],
+  ];
+  for (const [prefix, tail] of cases) {
+    const input = prefix + tail;
+    const expected = input.replace(sgr, mapped);
+    const bytes = enc.encode(input);
+    for (let cut = 0; cut <= bytes.length; cut++) {
+      const a = new LightSgrAdapter(true);
+      const out = dec.decode(
+        concatForTest(
+          concatForTest(a.push(bytes.subarray(0, cut)), a.push(bytes.subarray(cut))),
+          a.flush(),
+        ),
+      );
+      assert.equal(out, expected, `prefix=${JSON.stringify(prefix)} cut=${cut}`);
+    }
+    // Real xterm must land the trailing SGR on a light pastel cell.
+    const term = new xterm.Terminal({
+      allowProposedApi: true,
+      cols: 40,
+      rows: 3,
+      logLevel: "off",
+      theme: { background: "#e4e8ee", foreground: "#1f2328" },
+    });
+    try {
+      const a = new LightSgrAdapter(true);
+      for (let off = 0; off < bytes.length; off += 2)
+        await write(term, a.push(bytes.subarray(off, off + 2)));
+      await write(term, a.flush());
+      const line = term.buffer.active.getLine(0)!;
+      let found = false;
+      for (let x = 0; x < line.length; x++) {
+        const c = line.getCell(x)!;
+        if (c.getChars() && c.getChars() === tail[tail.length - 1]) {
+          assert.equal(c.getBgColor(), (210 << 16) | (251 << 8) | 208);
+          found = true;
+        }
+      }
+      assert.ok(found, `cell not found for prefix=${JSON.stringify(prefix)}`);
+    } finally {
+      term.dispose();
+    }
+  }
 });

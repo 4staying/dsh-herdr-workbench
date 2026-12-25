@@ -43,6 +43,7 @@ import { oscClipboard, terminalClipboard, transferredFiles } from "./clipboard";
 import { sendKey, terminalShortcut } from "./keys";
 import { kittyMode, kittyKey, kittyStroke } from "./kitty-keys";
 import { graphicsLayer } from "./kitty-graphics";
+import { LightSgrAdapter } from "./sgr-adapt";
 
 const enc = new TextEncoder();
 const decoration = {
@@ -54,13 +55,16 @@ const decoration = {
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const finite = (n: number | undefined, fallback: number, min: number, max: number) =>
   Number.isFinite(n) ? Math.max(min, Math.min(max, n!)) : fallback;
-function appearance(s?: TerminalSettings) {
+function appearance(s?: TerminalSettings, lightBackground = false) {
+  const ratio = finite(s?.minimumContrastRatio, 1, 1, 21);
   return {
     fontSize: finite(s?.fontSize, 14, 7, 60),
     fontFamily: s?.fontFamily || "ui-monospace, SFMono-Regular, Consolas, monospace",
     scrollback: Math.floor(finite(s?.scrollback, 10000, 0, 100000)),
     lineHeight: finite(s?.lineHeight, 1, 1, 2),
-    minimumContrastRatio: finite(s?.minimumContrastRatio, 1, 1, 21),
+    // On light surfaces, protect readability of light truecolor/bright foregrounds
+    // unless the user explicitly picked a non-default ratio. Dark surfaces keep 1.
+    minimumContrastRatio: lightBackground && ratio === 1 ? 4.5 : ratio,
     macOptionIsMeta: s?.macOptionIsMeta ?? false,
     fontWeight: finite(s?.fontWeight, 500, 100, 900),
     fontWeightBold: finite(s?.fontWeightBold, 700, 100, 900),
@@ -422,13 +426,16 @@ function TerminalView(props: TerminalPaneProps) {
         if (url) window.open(url, "_blank", "noopener,noreferrer");
       }
     }
-    const initialOptions = appearance(latest.current.settings);
+    const initialThemePreset = latest.current.settings?.theme;
+    const initialTheme = terminalTheme(el, initialThemePreset);
+    const initialOptions = appearance(
+      latest.current.settings,
+      colorLuminance(initialTheme.background) > 0.5,
+    );
     const initialLetterSpacing = letterSpacingOf(
       initialOptions,
       latest.current.settings?.cellWidth,
     );
-    const initialThemePreset = latest.current.settings?.theme;
-    const initialTheme = terminalTheme(el, initialThemePreset);
     let lastThemeKey = `${initialThemePreset ?? ""}|${initialTheme.background}|${initialTheme.foreground}|${initialTheme.cursor}`;
     const term = new Terminal({
       ...initialOptions,
@@ -483,15 +490,21 @@ function TerminalView(props: TerminalPaneProps) {
         unsubTheme = undefined;
       }
     };
+    const sgrAdapt = new LightSgrAdapter(colorLuminance(initialTheme.background) > 0.5);
     const applyTheme = () => {
       if (dom.signal.aborted) return;
       const preset = latest.current.settings?.theme;
       syncThemeSubscription(preset);
       const nextTheme = terminalTheme(el, preset);
       const nextKey = `${preset ?? ""}|${nextTheme.background}|${nextTheme.foreground}|${nextTheme.cursor}`;
+      sgrAdapt.enabled = colorLuminance(nextTheme.background) > 0.5;
       if (nextKey === lastThemeKey) return;
       lastThemeKey = nextKey;
       term.options.theme = nextTheme;
+      term.options.minimumContrastRatio = appearance(
+        latest.current.settings,
+        colorLuminance(nextTheme.background) > 0.5,
+      ).minimumContrastRatio;
       session?.facts();
     };
     syncThemeSubscription(initialThemePreset);
@@ -748,9 +761,12 @@ function TerminalView(props: TerminalPaneProps) {
         pendingWrites.add(finish);
         term.write(bytes, finish);
       });
-    const coalescer = new HiddenWriteCoalescer((bytes) => graphics.write(bytes, write), {
-      pipelineForeground: true,
-    });
+    const coalescer = new HiddenWriteCoalescer(
+      (bytes) => graphics.write(sgrAdapt.push(bytes), write),
+      {
+        pipelineForeground: true,
+      },
+    );
     const flushHidden = () => (coalescer.isBusy ? coalescer.flush() : null);
     ref.current = {
       term,
@@ -1390,6 +1406,8 @@ function TerminalView(props: TerminalPaneProps) {
       },
       end(event) {
         const applyEnd = () => {
+          const tail = sgrAdapt.flush();
+          if (tail.byteLength && !dom.signal.aborted) term.write(tail);
           if (dom.signal.aborted) return;
           setPhase(event.kind);
           setEndDetail({ message: event.message, code: event.code });
@@ -1469,9 +1487,10 @@ function TerminalView(props: TerminalPaneProps) {
     const r = ref.current;
     if (!r || r.appliedSettingsKey === settingsKey) return;
     r.appliedSettingsKey = settingsKey;
-    const options = appearance(props.settings);
-    const nextLetterSpacing = letterSpacingOf(options, props.settings?.cellWidth);
     const cur = r.term.options;
+    const curBg = typeof cur.theme?.background === "string" ? cur.theme.background : "#181b21";
+    const options = appearance(props.settings, colorLuminance(curBg) > 0.5);
+    const nextLetterSpacing = letterSpacingOf(options, props.settings?.cellWidth);
     let geometryChanged = false;
     for (const [k, v] of Object.entries(options) as Array<
       [keyof typeof options, (typeof options)[keyof typeof options]]
