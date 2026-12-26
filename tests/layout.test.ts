@@ -163,7 +163,8 @@ test("stale close confirmation must never terminate concurrent additions or disc
     /changed/,
   );
   assert.equal(f.stats().writes, 1);
-  const removed = await f.a.commit({ type: "pane.close", id: "p" });
+  await assert.rejects(f.a.commit({ type: "pane.close", id: "p" }), /confirmation required/);
+  const removed = await f.a.commit({ type: "pane.close", id: "p", confirmed: true });
   assert.deepEqual(removed.terminals, ["t1"]);
   assert.ok(paneForTerminal(removed.document, "t3"));
   await assert.rejects(() => f.a.commit({ type: "tab.close", id: "a" }), /confirmation required/);
@@ -352,7 +353,7 @@ test("two screens: focus history, zoom, peek, collapse, settle are private and r
   assert.equal(other.peek, null);
   assert.equal(other.tabs.a.zoomed, null);
   assert.deepEqual(other.collapsed, []);
-  const closed = applyLayout(d, { type: "pane.close", id: "p" }).document;
+  const closed = applyLayout(d, { type: "pane.close", id: "p", confirmed: true }).document;
   s = reconcileScreen(s, closed, d);
   assert.equal(s.tabs.a.zoomed, null);
   assert.equal(s.tabs.a.focused, "p2");
@@ -514,4 +515,25 @@ test("reconcileScreen survives partial or corrupted persisted screen objects", (
   assert.equal(recovered.spaces.s1, "t1");
   assert.equal(recovered.tabs.t1.focused, "p1");
   assert.deepEqual(recovered.collapsed, []);
+});
+
+test("close previews and direct layout writes require confirmation even for one of several panes or tabs", () => {
+  const d = applyLayout(initial(), split()).document;
+  d.spaces[0]!.tabs.push(newTab("third", terminalPane("shared", "t1")));
+  for (const close of [
+    { type: "pane.close", id: "p" },
+    { type: "tab.close", id: "a" },
+    { type: "space.close", id: "s" },
+  ] as const) {
+    assert.equal(closePreview(d, close).requiresConfirmation, true);
+    assert.throws(() => applyLayout(d, close), /confirmation required/);
+  }
+  const op = { type: "tab.close", id: "a" } as const;
+  const expected = closePreview(d, op);
+  assert.deepEqual(expected.terminals, ["t3"]);
+  assert.deepEqual(applyLayout(d, { ...op, expected, confirmed: true }).terminals, ["t3"]);
+  // A still-shared terminal cannot silently become an additional kill target.
+  d.spaces[0]!.tabs.pop();
+  d.spaces[0]!.tabs.push(newTab("fourth", terminalPane("unrelated", "t4")));
+  assert.throws(() => applyLayout(d, { ...op, expected, confirmed: true }), /changed/);
 });

@@ -76,12 +76,12 @@ No clone or build step is needed. For local development, choose this repository'
 
 dsh-herdr-workbench strictly separates **viewing** from **terminating** so long-running tasks stay safe:
 
-| Action                                       | Effect                                                                                                                                  |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **Leave page / Quit DSH / Click Disconnect** | Releases only this UI session; **all local and remote terminals keep running**                                                          |
-| **Disable or uninstall the plugin**          | Closes only the plugin connection and UI; **does not stop any terminal or `herdr-core`**                                                |
-| **Close Peek or run Park**                   | Closes the floating preview or removes the pane from layout; **does not kill processes**                                                |
-| **Close Pane / Tab / Space**                 | Explicitly asks `herdr-core` to terminate the affected terminals and updates the layout (closing the last Tab prompts for confirmation) |
+| Action                                       | Effect                                                                                   |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Leave page / Quit DSH / Click Disconnect** | Releases only this UI session; **all local and remote terminals keep running**           |
+| **Disable or uninstall the plugin**          | Closes only the plugin connection and UI; **does not stop any terminal or `herdr-core`** |
+| **Close Peek or run Park**                   | Closes the floating preview or removes the pane from layout; **does not kill processes** |
+| **Close Pane / Tab / Space**                 | Asks for confirmation before closing. Terminals still used in another pane keep running. |
 
 ---
 
@@ -98,6 +98,8 @@ HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> do tab.new --name Review
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> do pane.split:right
 ```
+
+Scripts invoking `pane.close`, `tab.close` or `space.close` must pass `--confirmed true`. Check the target first. Closing the last pane can also close its tab and space.
 
 > Tokens are passed explicitly via `HERDR_DSH_TOKEN` or `--token-stdin`; the CLI never reads browser storage or the system keychain. See [bundle/README.md](bundle/README.md) for details.
 

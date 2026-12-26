@@ -152,7 +152,7 @@ export const en = {
   closeAndKill: "Close and terminate",
   confirmClose:
     'Close {kind} "{name}"? Running terminal processes will be terminated ({targets}) and cannot be restored.',
-  confirmCloseFallback: "its terminals",
+  confirmCloseEmpty: 'Close {kind} "{name}"? No terminals will be terminated.',
   "kind.space": "space",
   "kind.tab": "tab",
   "kind.pane": "pane",
@@ -573,7 +573,7 @@ export const zh: Record<MessageKey, string> = {
   closeAndKill: "关闭并结束终端",
   confirmClose:
     "确定关闭{kind}「{name}」？正在运行的终端进程将被终止（{targets}），此操作不可撤销。",
-  confirmCloseFallback: "关联终端",
+  confirmCloseEmpty: "确定关闭{kind}「{name}」？不会终止任何终端进程。",
   "kind.space": "空间",
   "kind.tab": "标签页",
   "kind.pane": "窗格",

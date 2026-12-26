@@ -76,12 +76,12 @@
 
 dsh-herdr-workbench 严格区分「查看」与「终止」，确保你的长任务安全可控：
 
-| 你的操作                           | 实际效果                                                                |
-| ---------------------------------- | ----------------------------------------------------------------------- |
-| **离开页面 / 退出 DSH / 点击断开** | 仅释放本次界面连接，**所有本机与远端终端继续正常运行**                  |
-| **停用或卸载插件**                 | 仅关闭插件连接与界面，**不会终止任何终端或停止 `herdr-core`**           |
-| **关闭 Peek 或执行 Park**          | 仅收起浮窗或从当前分屏移走，**不杀进程**                                |
-| **关闭 Pane / Tab / Space**        | 明确向 core 请求终止对应终端并更新布局（关闭最后一个 Tab 时会弹出确认） |
+| 你的操作                           | 实际效果                                                      |
+| ---------------------------------- | ------------------------------------------------------------- |
+| **离开页面 / 退出 DSH / 点击断开** | 仅释放本次界面连接，**所有本机与远端终端继续正常运行**        |
+| **停用或卸载插件**                 | 仅关闭插件连接与界面，**不会终止任何终端或停止 `herdr-core`** |
+| **关闭 Peek 或执行 Park**          | 仅收起浮窗或从当前分屏移走，**不杀进程**                      |
+| **关闭 Pane / Tab / Space**        | 每次关闭前都要确认。其他窗格仍在使用的终端会继续运行。        |
 
 ---
 
@@ -98,6 +98,8 @@ HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> do tab.new --name Review
 HERDR_DSH_TOKEN="<token>" herdr-workbench --url http://127.0.0.1:PORT --screen <uuid> do pane.split:right
 ```
+
+脚本调用 `pane.close`、`tab.close` 或 `space.close` 时必须传入 `--confirmed true`。请先核对目标，关闭最后一个窗格可能同时关闭标签页和空间。
 
 > 令牌仅通过 `HERDR_DSH_TOKEN` 环境变量或 `--token-stdin` 显式传入，不会读取浏览器存储或系统密钥环。更多细节见 [bundle/README.md](bundle/README.md)。
 

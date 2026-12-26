@@ -842,7 +842,9 @@ export class Workspace {
     if (
       !confirmed &&
       !(await ask(
-        `Close ${expected.kind} "${expected.name}"? This will terminate ${qualified.join(", ") || "its terminals"}.`,
+        qualified.length
+          ? `Close ${expected.kind} "${expected.name}"? This will terminate ${qualified.join(", ")}.`
+          : `Close ${expected.kind} "${expected.name}"? No terminals will be terminated.`,
         { kind: expected.kind, name: expected.name, terminals: qualified },
       ))
     )

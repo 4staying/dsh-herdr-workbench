@@ -189,6 +189,81 @@ test("non-last tab and pane closes also ask before killing terminals, scripts ne
     ["docSet", "kill"],
   );
 });
+test("scripted pane.close accepts a boolean confirmation and targets the named remote split only", async () => {
+  const { w, calls, boot } = harness(splitDoc);
+  await boot();
+  calls.length = 0;
+  for (const confirmed of [undefined, false, "true", 1]) {
+    await assert.rejects(
+      act(w, ui, "pane.close", { pane: "test/a", confirmed }, true),
+      /confirmed/,
+    );
+  }
+  assert.equal(calls.length, 0);
+  await act(w, ui, "pane.close", { pane: "test/a", confirmed: true }, true);
+  assert.deepEqual(
+    calls.map((x) => x.method),
+    ["docSet", "kill"],
+  );
+  assert.equal(calls[0].r.machine, "test");
+  assert.equal(calls[1].r.terminal, "test/t1");
+  assert.deepEqual(terminalsOf(w.doc("test")), ["t2"]);
+  assert.deepEqual(terminalsOf(w.doc("")), ["t1", "t2"]);
+});
+test("UI arguments cannot bypass confirmation, even from a custom key binding", async () => {
+  const { w, calls, boot } = harness(splitDoc);
+  await boot();
+  calls.length = 0;
+  const prompts: string[] = [];
+  const cancel = {
+    ...ui,
+    ask: async (q: string) => {
+      prompts.push(q);
+      return null;
+    },
+  };
+  for (const [c, args] of [
+    ["tab.close", { id: "tab" }],
+    ["space.close", { id: "sp" }],
+    ["pane.close", { pane: "a" }],
+  ] as const)
+    assert.deepEqual(await act(w, cancel, c, { ...args, confirmed: true }), { cancelled: true });
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[2], /pane "t1"/);
+  assert.equal(calls.length, 0);
+});
+test("confirmation stays bound to its machine and rejects a changed target while open", async () => {
+  const { w, calls, boot, db } = harness(splitDoc);
+  await boot();
+  calls.length = 0;
+  const moved = {
+    ...ui,
+    ask: async () => {
+      const row = db.get("")!;
+      row.value.spaces[0].tabs[0]!.root = terminalPane("a", "t9");
+      row.version++;
+      w.accept("", (await w.store("").refresh()).document);
+      return "yes";
+    },
+  };
+  await assert.rejects(act(w, moved, "pane.close", { pane: "a" }), /changed/i);
+  assert.ok(!calls.some((x) => x.method === "docSet" || x.method === "kill"));
+  calls.length = 0;
+  await act(
+    w,
+    {
+      ...ui,
+      ask: async () => {
+        w.select("");
+        return "yes";
+      },
+    },
+    "pane.close",
+    { pane: "test/a" },
+  );
+  assert.equal(calls[0].r.machine, "test");
+  assert.equal(calls[1].r.terminal, "test/t1");
+});
 test("disconnect during review invalidates destructive decision; close and disconnect never conflate", async () => {
   const { w, boot, calls } = harness();
   await boot();

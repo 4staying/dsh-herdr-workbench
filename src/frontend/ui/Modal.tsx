@@ -63,6 +63,11 @@ export function Prompt({
   const t = useT();
   const [s, set] = React.useState(initial ?? "");
   const isConfirm = initial === undefined;
+  const cancel = React.useRef<HTMLButtonElement>(null);
+  // React autoFocus runs before showModal(), while the dialog is still hidden.
+  React.useEffect(() => {
+    if (isConfirm) cancel.current?.focus({ preventScroll: true });
+  }, [isConfirm]);
   return (
     <Modal
       size="sm"
@@ -86,7 +91,7 @@ export function Prompt({
           />
         )}
         <footer className="hd-dialog-footer">
-          <button type="button" autoFocus={isConfirm} onClick={() => answer(null)}>
+          <button type="button" ref={cancel} onClick={() => answer(null)}>
             {t("cancel")}
           </button>
           <button className={isConfirm ? "hd-danger" : "hd-primary"}>{t("confirm")}</button>
