@@ -70,6 +70,12 @@ No clone or build step is needed. For local development, choose this repository'
 - The launch menu reads `~/.config/herdr-app/programs.json` (or the directory specified by `HERDR_APP_HOME`) so you can add or override agent launchers.
 - Click the settings icon in the top-right corner to configure terminal font, size, line height, scroll speed, notifications, and keybindings.
 
+### 4. Terminal colors and clipboard
+
+- Automatic text contrast uses a minimum of 4.5 on light backgrounds and 1 on dark backgrounds. Saved values are preserved, including 1 to disable correction. Enable automatic contrast in appearance settings to switch from a saved value.
+- Dark fill softening is off by default. On light backgrounds with contrast above 1, it lightens muted dark truecolor fills. Switching themes redraws scrollback from the original colors.
+- When OSC 52 clipboard writes are enabled, only a visible, focused terminal can write. Requests queued in the background are ignored.
+
 ---
 
 ## Disconnecting vs. Closing (Safety Semantics)
@@ -117,6 +123,8 @@ A: You can disable or uninstall it directly from the DeepSeek Harness Plugins pa
 ---
 
 > For build, test, and architecture conventions, see [AGENTS.md](AGENTS.md) and [docs/PLAN.md](docs/PLAN.md).
+
+With Chrome installed, run `npm ci --prefix tests/browser` to install isolated test dependencies, then `node tests/browser/run.mjs` to check rendering and input with a simulated terminal and clipboard.
 
 ---
 
