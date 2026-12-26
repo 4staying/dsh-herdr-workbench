@@ -32,6 +32,7 @@ export class HiddenWriteCoalescer {
   private chain: Promise<void> = Promise.resolve();
   private active = 0;
   private disposed = false;
+  private pendingFit?: () => void;
 
   constructor(
     deliver: (bytes: Uint8Array, background: boolean) => Promise<void>,
@@ -71,6 +72,11 @@ export class HiddenWriteCoalescer {
           const packed = this.takePacked();
           void this.enqueue(packed).catch(() => {});
         }
+        if (this.active === 0 && this.pendingFit) {
+          const fit = this.pendingFit;
+          this.pendingFit = undefined;
+          fit();
+        }
       }
     });
     // Keep the internal FIFO chain healthy even if one delivery throws so
@@ -88,6 +94,9 @@ export class HiddenWriteCoalescer {
     if (this.chunks.length && this.bufferedBackground !== blocked)
       void this.flush().catch(() => {});
     this.bufferedBackground = blocked;
+    // A resize is waiting for the parser. Acknowledge new data only after it
+    // is parsed so a busy stream cannot keep the grid change waiting forever.
+    if (this.pendingFit) return this.enqueue(bytes);
     if (!hidden) {
       if (this.pipelineForeground) {
         if (this.timer !== undefined) {
@@ -134,6 +143,15 @@ export class HiddenWriteCoalescer {
     return Promise.resolve();
   }
 
+  /** Apply only the latest grid change after all old-width redraws, including
+   * those received while xterm was still parsing the previous batch. */
+  fitAfterWrites(fit: () => void) {
+    if (this.disposed) return;
+    if (!this.isBusy) return fit();
+    this.pendingFit = fit;
+    void this.flush().catch(() => {});
+  }
+
   flush(): Promise<void> {
     this.drainForeground = false;
     if (this.timer !== undefined) {
@@ -147,6 +165,7 @@ export class HiddenWriteCoalescer {
 
   dispose() {
     this.disposed = true;
+    this.pendingFit = undefined;
     this.drainForeground = false;
     this.inFlightBytes = 0;
     if (this.timer !== undefined) {

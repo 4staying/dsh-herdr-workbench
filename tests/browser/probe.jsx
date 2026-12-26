@@ -1,4 +1,5 @@
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { TerminalPane, XTERM_CSS, initialTerminalView } from "@probe/surface/TerminalPane.tsx";
 import { Terminal } from "@xterm/xterm";
@@ -97,6 +98,167 @@ const data = async (bytes) => {
     );
   await sleep(50);
 };
+// A line editor redraws a shorter history entry by moving up a known number
+// of rows. An extra wrap makes that relative cursor movement miss the prompt.
+async function gridProbe() {
+  const arrows = [];
+  const sizes = [];
+  let viewer,
+    release,
+    peerCols,
+    attached = false;
+  const attach = async (_, o) => {
+    viewer = o;
+    peerCols = o.cols;
+    await new Promise((done) => (release = done));
+    return {
+      input(bytes, automatic) {
+        if (automatic) return;
+        const up = bytes[2] === 65,
+          down = bytes[2] === 66;
+        const valid = bytes.length === 3 && bytes[0] === 27 && bytes[1] === 91 && (up || down);
+        arrows.push(valid && (up ? 1 : -1));
+        if (valid) {
+          // Switch between a multiline entry with two soft wraps and a short entry.
+          const edit = up
+            ? "\r\x1b[40C\x1b[J" +
+              "A".repeat(13) +
+              "\r\n" +
+              "B".repeat(2 * peerCols + 3) +
+              "\r\nCCCC"
+            : "\r\x1b[4A\x1b[40C\x1b[JZZ";
+          void o.onData(new TextEncoder().encode(edit));
+        }
+      },
+      detach() {},
+      resize(cols, rows) {
+        sizes.push([cols, rows]);
+        peerCols = cols;
+      },
+    };
+  };
+  const show = (visible) => {
+    host.style.display = visible ? "flex" : "none";
+    flushSync(() =>
+      root.render(
+        <TerminalPane
+          key="grid"
+          address="grid"
+          attach={attach}
+          visible={visible}
+          focused={visible}
+          onStatus={(_, phase) => (attached = phase === "ready")}
+        />,
+      ),
+    );
+  };
+  const redraw = (width) =>
+    new TextEncoder().encode(
+      "\x1b[2J\x1b[H" +
+        "P".repeat(40) +
+        "A".repeat(13) +
+        "\r\n" +
+        "B".repeat(width - 5) +
+        "\r\nCCCC" +
+        "\r\x1b[2A\x1b[40C\x1b[JZZ",
+    );
+  const clean = () => {
+    const b = vt.buffer.active;
+    return (
+      b.cursorY === 0 &&
+      b.cursorX === 42 &&
+      b.getLine(b.baseY).translateToString(true) === "P".repeat(40) + "ZZ" &&
+      b.getLine(b.baseY + 1).translateToString(true).length === 0
+    );
+  };
+  host.style.width = "1400px";
+  show(false);
+  await sleep(100);
+  const deferred = !viewer;
+  show(true);
+  await until(() => !!release);
+  const wide = peerCols;
+  const measured = wide > 100 && viewer.rows > 0 && wide === vt.cols;
+  const early = redraw(wide);
+  // Split both the relative motion and erase sequences across transport frames.
+  for (let i = 0; i < early.length; i += 3) await viewer.onData(early.subarray(i, i + 3));
+  host.style.width = "920px";
+  await sleep(150);
+  release();
+  await until(() => attached && vt.cols < wide && vt.cols === peerCols);
+  await sleep(100);
+  result.grid = { deferred, measured, handshake: clean(), attachSizes: sizes.length };
+  // xterm must not expose a narrower grid while the peer still uses the old one.
+  let disagreed = false;
+  const listener = vt.onResize(({ cols }) => {
+    disagreed ||= peerCols !== cols;
+  });
+  host.style.width = "1400px";
+  await until(() => vt.cols === wide && peerCols === wide);
+  result.grid.synced = !disagreed;
+  listener.dispose();
+  show(false);
+  await until(() => !host.clientWidth && document.activeElement !== vt.textarea);
+  sizes.length = 0;
+  host.style.width = "920px";
+  await viewer.onData(redraw(wide));
+  show(true);
+  await until(() => vt.cols < wide && peerCols === vt.cols);
+  await sleep(100);
+  result.grid.hidden = clean();
+  result.grid.restoreSizes = sizes.length;
+  // Another attached client can change the PTY without resizing this DOM node.
+  show(false);
+  await until(() => document.activeElement !== vt.textarea);
+  await sleep(60);
+  peerCols = wide;
+  show(true);
+  await until(() => document.activeElement === vt.textarea);
+  await sleep(100);
+  result.grid.refocus = peerCols === vt.cols;
+  peerCols = wide;
+  host
+    .querySelector(".hd-term-host")
+    .dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
+    );
+  result.grid.reclaim = peerCols === vt.cols;
+  const before = sizes.length;
+  for (const w of [1080, 1180, 1300, 1400]) {
+    host.style.width = w + "px";
+    await sleep(24);
+  }
+  await until(() => vt.cols === wide && peerCols === wide);
+  await sleep(100);
+  result.grid.coalesced = sizes.length - before === 1;
+  await viewer.onData(new TextEncoder().encode("\x1b[2J\x1b[H" + "P".repeat(40) + "ZZ"));
+  await until(clean);
+  const key = (name, keyCode) => {
+    for (const type of ["keydown", "keyup"]) {
+      vt.textarea.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: name,
+          code: name,
+          keyCode,
+          which: keyCode,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+  };
+  key("ArrowUp", 38);
+  await sleep(100);
+  result.grid.multiline = vt.buffer.active.cursorY === 4 && vt.buffer.active.cursorX === 4;
+  key("ArrowDown", 40);
+  for (let i = 0; i < 20; i++) {
+    key("ArrowUp", 38);
+    key("ArrowDown", 40);
+  }
+  await sleep(150);
+  result.grid.arrowKeys = arrows.length === 42 && arrows.every((a, i) => a === (i % 2 ? -1 : 1));
+  result.grid.history = clean();
+}
 async function run() {
   result.emptyLaunch = initialTerminalView(host, { theme: "paper-light" }, "space");
   await render("soft-dark");
@@ -375,6 +537,7 @@ async function run() {
   result.historyLight = readRow(0);
   result.historyRaw = vt.buffer.active.getLine(0).getCell(0).getBgColor();
   result.historyPosition = vt.buffer.active.viewportY;
+  await gridProbe();
 
   // Use the actual settings controls after the terminal checks. Only the
   // manual mode should expose a numeric minimum, including an explicit 1.

@@ -403,24 +403,58 @@ function TerminalView(props: TerminalPaneProps) {
       colors.sync();
     };
     syncThemeSubscription(initialThemePreset);
-    let measureFrame = 0;
+    const session = new Attachment(term.cols, term.rows, () => displayOf(term));
+    let measureFrame = 0,
+      started = false;
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     let lastMeasuredW = 0,
       lastMeasuredH = 0;
-    function measure(force = false) {
-      if (dom.signal.aborted || (!force && latest.current.visible === false)) return;
-      const w = el!.clientWidth,
-        h = el!.clientHeight;
-      if (w < 48 || h < 24) {
-        if (force) {
-          lastMeasuredW = 0;
-          lastMeasuredH = 0;
-        }
+    function fitVisible() {
+      if (resizeTimer !== undefined) return;
+      if (
+        dom.signal.aborted ||
+        latest.current.visible === false ||
+        document.hidden ||
+        el!.clientWidth < 48 ||
+        el!.clientHeight < 24
+      ) {
+        lastMeasuredW = lastMeasuredH = 0;
         return;
       }
-      if (!force && w === lastMeasuredW && h === lastMeasuredH) return;
+      fit.fit();
+      session.endFit();
+    }
+    function resizeAfterWrites() {
+      resizeTimer = undefined;
+      // A buffered redraw contains cursor moves relative to the OLD width.
+      // Finish parsing it before reflowing the grid.
+      coalescer.fitAfterWrites(fitVisible);
+    }
+    function measure(force = false) {
+      if (force) lastMeasuredW = lastMeasuredH = 0;
+      if (dom.signal.aborted || latest.current.visible === false || document.hidden) return;
+      const w = el!.clientWidth,
+        h = el!.clientHeight;
+      if (w < 48 || h < 24 || (w === lastMeasuredW && h === lastMeasuredH)) return;
+      // The core paints the attach snapshot for the grid we requested. Keep
+      // that grid until the handshake hands its pending output to the parser.
+      if (started && !session.ready && !session.signal.aborted) return;
+      // A visible wrapper can still have zero-sized font metrics on its first
+      // frame. Wait for the screen observer instead of attaching at 80x24.
+      if (!started && !fit.proposeDimensions()) return;
       lastMeasuredW = w;
       lastMeasuredH = h;
-      fit.fit();
+      if (!started) {
+        started = true;
+        fit.fit();
+        void session.open(address, latest.current.attach, sink);
+        return;
+      }
+      // Debounce the local fit and the remote resize together. Delaying just
+      // the latter lets a shell and xterm wrap the same line differently.
+      session.beginFit();
+      if (resizeTimer !== undefined) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(resizeAfterWrites, 60);
     }
     function scheduleMeasure() {
       if (measureFrame || dom.signal.aborted) return;
@@ -431,7 +465,6 @@ function TerminalView(props: TerminalPaneProps) {
         view();
       });
     }
-    measure(true);
     if (document.fonts && document.fonts.status !== "loaded") {
       void document.fonts.ready.then(() => {
         if (!dom.signal.aborted) {
@@ -441,7 +474,6 @@ function TerminalView(props: TerminalPaneProps) {
         }
       });
     }
-    const session = new Attachment(term.cols, term.rows, () => displayOf(term));
     const colors = terminalColors(term, () => latest.current.settings, scheduleMeasure);
     subs.push(colors);
     const search = new SearchAddon();
@@ -704,15 +736,20 @@ function TerminalView(props: TerminalPaneProps) {
       typeof IntersectionObserver === "function"
         ? new IntersectionObserver((items) => {
             intersecting = items.some((i) => i.isIntersecting);
+            if (intersecting && !started) scheduleMeasure();
             view();
           })
         : undefined;
     io?.observe(el);
-    window.addEventListener("focus", scheduleView, opts);
+    window.addEventListener("focus", scheduleMeasure, opts);
     window.addEventListener("blur", scheduleView, opts);
     document.addEventListener(
       "visibilitychange",
       () => {
+        if (!document.hidden) {
+          measure();
+          session.facts();
+        }
         if (!document.hidden && latest.current.visible !== false && coalescer.hasPending) {
           void coalescer.flush();
         }
@@ -724,6 +761,7 @@ function TerminalView(props: TerminalPaneProps) {
       "pointerdown",
       (e) => {
         if (e.pointerType === "touch") lastTouchAt = Date.now();
+        if (e.button === 0 && document.activeElement === term.textarea) session.reclaimSize();
       },
       { ...opts, capture: true, passive: true },
     );
@@ -779,22 +817,10 @@ function TerminalView(props: TerminalPaneProps) {
         input(Uint8Array.from(s, (c) => c.charCodeAt(0)));
       }),
     );
-    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     subs.push(
       term.onResize(({ cols, rows }) => {
-        if (!session.ready) {
-          session.resize(cols, rows);
-          return;
-        }
-        // Coalesce continuous window/split drag resizes into a single clean SIGWINCH
-        // so remote TUIs (Claude Code, tmux, Ink) never duplicate prompt lines mid-drag.
-        if (resizeTimer !== undefined) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          resizeTimer = undefined;
-          if (dom.signal.aborted) return;
-          session.facts();
-          session.resize(term.cols, term.rows);
-        }, 60);
+        session.facts();
+        session.resize(cols, rows);
       }),
     );
     subs.push(
@@ -1276,7 +1302,7 @@ function TerminalView(props: TerminalPaneProps) {
     setEndDetail({});
     setActivity("");
     setMessage("");
-    void session.open(address, latest.current.attach, {
+    const sink: Parameters<Attachment["open"]>[2] = {
       data: (bytes) => {
         ptyPacer.onOutput(performance.now());
         if (ptyPacer.backlog !== 0) {
@@ -1293,6 +1319,7 @@ function TerminalView(props: TerminalPaneProps) {
         );
       },
       ready() {
+        measure();
         setPhase("ready");
         setEndDetail({});
         latest.current.onStatus?.(address, "ready");
@@ -1306,6 +1333,7 @@ function TerminalView(props: TerminalPaneProps) {
         scheduleView();
       },
       end(event) {
+        scheduleMeasure();
         const applyEnd = () => {
           if (dom.signal.aborted) return;
           setPhase(event.kind);
@@ -1317,7 +1345,8 @@ function TerminalView(props: TerminalPaneProps) {
         if (coalescer.isBusy) void coalescer.flush().finally(applyEnd);
         else applyEnd();
       },
-    });
+    };
+    measure(true);
     return () => {
       dom.abort();
       mountedTerminals.delete(el);

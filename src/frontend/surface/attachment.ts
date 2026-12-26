@@ -9,6 +9,8 @@ export class Attachment {
   private ended = false;
   private size: { cols: number; rows: number };
   private active = false;
+  private fitting = false;
+  private reclaimAfterFit = false;
   private reported?: SurfaceDisplay;
   private display: () => SurfaceDisplay | undefined;
   constructor(cols: number, rows: number, display?: () => SurfaceDisplay | undefined) {
@@ -85,7 +87,18 @@ export class Attachment {
   resize(cols: number, rows: number) {
     if (cols === this.size.cols && rows === this.size.rows) return;
     this.size = { cols, rows };
+    this.reclaimAfterFit = false;
     if (this.ready) this.channel!.resize(cols, rows);
+  }
+  /** A returning pane may also have changed width. Do not send the previous
+   * grid on focus and then immediately replace it with the measured one. */
+  beginFit() {
+    this.fitting = true;
+  }
+  endFit() {
+    this.fitting = false;
+    // A sub-cell change does not fire xterm's resize event.
+    if (this.reclaimAfterFit) this.reclaimSize();
   }
   /** Report the viewer's current pixel cell and colours; no bytes, no process state. */
   facts() {
@@ -108,7 +121,17 @@ export class Attachment {
   focus(active: boolean) {
     if (this.active === active) return;
     this.active = active;
-    if (this.ready) this.channel!.focus?.(active);
+    if (!active) this.reclaimAfterFit = false;
+    if (this.ready) {
+      if (active) this.reclaimSize();
+      this.channel!.focus?.(active);
+    }
+  }
+  /** A second viewer can resize the shared PTY without changing our DOM. */
+  reclaimSize() {
+    if (!this.ready || !this.active) return;
+    this.reclaimAfterFit = this.fitting;
+    if (!this.fitting) this.channel!.resize(this.size.cols, this.size.rows);
   }
   dispose() {
     this.ended = true;

@@ -68,6 +68,21 @@ try {
   timer = setTimeout(() => report.reject(Error("Browser regression timed out")), 30000);
   const r = await report.promise;
   assert.ok(!r.error, r.trace?.join(" "));
+  assert.deepEqual(r.grid, {
+    deferred: true,
+    measured: true,
+    handshake: true,
+    attachSizes: 1,
+    synced: true,
+    hidden: true,
+    restoreSizes: 1,
+    refocus: true,
+    reclaim: true,
+    coalesced: true,
+    multiline: true,
+    arrowKeys: true,
+    history: true,
+  });
   assert.deepEqual(r.settings, [true, false, "1", true, true]);
   assert.equal(r.emptyLaunch.display.bg, "#eceae3");
   assert.ok(r.emptyLaunch.display.cell.every((v) => v > 0));
@@ -134,7 +149,7 @@ try {
   assert.deepEqual(r.historyDark, r.dark[0]);
   assert.deepEqual(r.historyLight, r.light);
   console.log(
-    "Chrome passed. Verified launch, live colors, scrollback, graphics, input, dialogs, clipboard and contrast cache.",
+    "Chrome passed. Verified grid and history redraws, launch, live colors, scrollback, graphics, input, dialogs, clipboard and contrast cache.",
   );
 } finally {
   clearTimeout(timer);

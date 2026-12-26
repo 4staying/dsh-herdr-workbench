@@ -665,3 +665,47 @@ test("buffered focus changes preserve FIFO and batching behind a slow render", a
   ]);
   queue.dispose();
 });
+
+test("a grid change waits for buffered and in-flight redraws, then precedes the next input", async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>((r) => {
+    release = r;
+  });
+  const widths: number[] = [];
+  let cols = 166;
+  const queue = new HiddenWriteCoalescer(
+    async () => {
+      await blocked;
+      widths.push(cols);
+    },
+    { pipelineForeground: true },
+  );
+  await queue.push(Uint8Array.of(1), false);
+  await queue.push(Uint8Array.of(2), true);
+  queue.fitAfterWrites(() => {
+    cols = 100;
+  });
+  const tail = queue.push(Uint8Array.of(3), false);
+  queue.fitAfterWrites(() => {
+    cols = 129;
+  });
+  assert.equal(cols, 166);
+  release();
+  await tail;
+  assert.equal(cols, 129);
+  await queue.push(Uint8Array.of(4), false);
+  await queue.flush();
+  assert.deepEqual(widths, [166, 166, 166, 129]);
+  queue.dispose();
+});
+
+test("unmount cancels a grid change even when a parser callback is outstanding", async () => {
+  let count = 0;
+  const queue = new HiddenWriteCoalescer(async () => {});
+  queue.fitAfterWrites(() => count++);
+  await queue.push(Uint8Array.of(1), true);
+  queue.fitAfterWrites(() => count++);
+  queue.dispose();
+  await queue.flush();
+  assert.equal(count, 1);
+});
