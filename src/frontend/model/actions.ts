@@ -169,9 +169,9 @@ export async function act(
       return w.close(
         c,
         need(c === "space.close" ? sid : c === "tab.close" ? tid : pid, "target"),
-        a.confirmed === true,
+        script && a.confirmed === true,
         async (q, preview) => {
-          if (script) throw Error("Closing this space requires confirmed:true");
+          if (script) throw Error("Closing a pane, tab, or space requires confirmed:true");
           const prompt = preview && ui.formatClosePrompt ? ui.formatClosePrompt(preview) : q;
           return (await ui.ask(prompt)) !== null;
         },

@@ -42,12 +42,12 @@ First open never connects in the background. Reattaching is always your call.
 
 #### Viewing is not killing
 
-| Action                                            | What happens                                                                                                                                    |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Leave the page, quit DSH, or click **Disconnect** | Releases only this viewing session; every terminal keeps running.                                                                               |
-| Disable or uninstall the plugin                   | Closes the plugin UI and connection; `herdr-core` and its terminals are untouched.                                                              |
-| **Peek** or **Park**                              | Hides or floats a view without terminating any process.                                                                                         |
-| **Close Pane / Tab / Space**                      | Explicitly asks `herdr-core` to terminate the affected terminals. Closing the last Tab promotes to closing its Space and asks for confirmation. |
+| Action                                            | What happens                                                                                                                    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Leave the page, quit DSH, or click **Disconnect** | Releases only this viewing session; every terminal keeps running.                                                               |
+| Disable or uninstall the plugin                   | Closes the plugin UI and connection; `herdr-core` and its terminals are untouched.                                              |
+| **Peek** or **Park**                              | Hides or floats a view without terminating any process.                                                                         |
+| **Close Pane / Tab / Space**                      | Asks for confirmation before closing. Closing the last tab closes its space. Terminals still used by another pane keep running. |
 
 #### Automate from the command line
 
@@ -59,6 +59,8 @@ herdr-workbench --screen <uuid> status
 herdr-workbench --screen <uuid> do tab.new --name Review
 herdr-workbench --screen <uuid> do pane.split:right
 ```
+
+Scripts invoking `pane.close`, `tab.close` or `space.close` must pass `--confirmed true`. Check the target first. Closing the last pane can also close its tab and space.
 
 `--url` is the DeepSeek Harness web root. Pass the token explicitly through `HERDR_DSH_TOKEN` or `--token-stdin`; the CLI never reads DSH configuration, browser storage, or the system keychain, and it starts no background daemon. Add `--screen <uuid>` when more than one workbench is open.
 
@@ -110,12 +112,12 @@ herdr-workbench --screen <uuid> do pane.split:right
 
 #### 查看 ≠ 杀进程
 
-| 操作                               | 结果                                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------------------------- |
-| 离开页面、退出 DSH 或点击 **断开** | 仅释放本次查看会话，所有终端继续运行。                                                  |
-| 停用或卸载插件                     | 仅关闭插件界面与连接，`herdr-core` 及其终端安然无恙。                                   |
-| **Peek** 或 **Park**               | 隐藏或浮动显示，不终止任何进程。                                                        |
-| **关闭 Pane / Tab / Space**        | 明确向 `herdr-core` 请求终止对应终端。关闭最后一个 Tab 会升级为关闭 Space，并弹出确认。 |
+| 操作                               | 结果                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| 离开页面、退出 DSH 或点击 **断开** | 仅释放本次查看会话，所有终端继续运行。                                                   |
+| 停用或卸载插件                     | 仅关闭插件界面与连接，`herdr-core` 及其终端安然无恙。                                    |
+| **Peek** 或 **Park**               | 隐藏或浮动显示，不终止任何进程。                                                         |
+| **关闭 Pane / Tab / Space**        | 每次关闭前都要确认。关闭最后一个标签页会一并关闭空间。其他窗格仍在使用的终端会继续运行。 |
 
 #### 命令行自动化
 
@@ -127,6 +129,8 @@ herdr-workbench --screen <uuid> status
 herdr-workbench --screen <uuid> do tab.new --name Review
 herdr-workbench --screen <uuid> do pane.split:right
 ```
+
+脚本调用 `pane.close`、`tab.close` 或 `space.close` 时必须传入 `--confirmed true`。请先核对目标，关闭最后一个窗格可能同时关闭标签页和空间。
 
 `--url` 是 DeepSeek Harness 的 Web 根地址。Token 通过 `HERDR_DSH_TOKEN` 或 `--token-stdin` 显式传入；CLI 不会读取 DSH 配置、浏览器存储或系统密钥环，也不会启动后台守护进程。同时打开多个工作台时，请用 `--screen <uuid>` 指定。
 

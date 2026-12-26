@@ -845,10 +845,11 @@ export class Workspace {
     if (expected.disabled) throw Error("This pane cannot be closed");
     const qualified = expected.terminals.map((a) => qualify(a, m));
     if (
-      expected.requiresConfirmation &&
       !confirmed &&
       !(await ask(
-        `Close ${expected.kind} "${expected.name}"? This will terminate ${qualified.join(", ") || "its workspace"}.`,
+        qualified.length
+          ? `Close ${expected.kind} "${expected.name}"? This will terminate ${qualified.join(", ")}.`
+          : `Close ${expected.kind} "${expected.name}"? No terminals will be terminated.`,
         { kind: expected.kind, name: expected.name, terminals: qualified },
       ))
     )

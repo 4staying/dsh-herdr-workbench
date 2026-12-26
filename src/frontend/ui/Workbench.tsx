@@ -35,7 +35,7 @@ import {
   type ScreenState,
 } from "../layout/index.ts";
 import { act, type Args, type Controls } from "../model/actions.ts";
-import { expandBinding, resolveKey } from "../model/keymap.ts";
+import { CLOSE_COMMANDS, expandBinding, resolveKey } from "../model/keymap.ts";
 import { cleanPrefs, defaults, WORKBENCH_THEMES, type Prefs } from "../model/prefs.ts";
 import {
   applyStickyToTypedText,
@@ -180,7 +180,6 @@ function coreOriginLabel(t: Translator, origin: string): string {
 }
 
 const EMPTY_VIEWED: readonly string[] = [];
-const DESTRUCTIVE_COMMANDS = new Set(["pane.close", "space.close", "tab.close"]);
 const MAX_WARM_TABS = 8;
 const MAX_WARM_PANES = 12;
 const WARM_TAB_IDLE_MS = 5 * 60 * 1000;
@@ -823,11 +822,10 @@ export function Workbench({
   const ui: Controls = {
     ask,
     formatClosePrompt: (preview) =>
-      t("confirmClose", {
+      t(preview.terminals.length ? "confirmClose" : "confirmCloseEmpty", {
         kind: t(`kind.${preview.kind}` as MessageKey),
         name: preview.name,
-        targets:
-          preview.terminals.join(t("_lang") === "zh" ? "、" : ", ") || t("confirmCloseFallback"),
+        targets: preview.terminals.join(t("_lang") === "zh" ? "、" : ", "),
       }),
     dialog: popup,
     modal: () => modal,
@@ -1632,7 +1630,7 @@ export function Workbench({
                             onContextMenu={(e) => {
                               e.preventDefault();
                               w.select(machine);
-                              popup("space-menu", { id: sp.id });
+                              popup("space-menu", { id: sp.id, machine });
                             }}
                           >
                             {name}
@@ -1949,7 +1947,7 @@ export function Workbench({
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
-                popup("tab-menu", { id: x.id });
+                popup("tab-menu", { id: x.id, machine: m });
               }}
             >
               <button
@@ -2248,8 +2246,8 @@ export function Workbench({
         ((!c.startsWith("pane.") || detail.pane) && (!c.startsWith("terminal.") || detail.address)),
     );
     const list = filtered.map(([label, c, args], index) => {
-      const danger = DESTRUCTIVE_COMMANDS.has(c);
-      const prevDanger = index > 0 && DESTRUCTIVE_COMMANDS.has(filtered[index - 1]![1]);
+      const danger = CLOSE_COMMANDS.has(c);
+      const prevDanger = index > 0 && CLOSE_COMMANDS.has(filtered[index - 1]![1]);
       return (
         <React.Fragment key={label}>
           {danger && !prevDanger && index > 0 && <hr className="hd-menu-sep" />}
@@ -2258,6 +2256,9 @@ export function Workbench({
             autoFocus={index === 0}
             onClick={() => {
               M("");
+              // A script may switch machines while the context menu is open.
+              // Never reinterpret a stale local ID against a different layout.
+              if (danger && detail.machine !== w.machine) return;
               if (modal === "menu" && c === "terminal.search") {
                 if (!viewerCommands.current.get(detail.viewer)?.(c)) fire(c);
                 return;

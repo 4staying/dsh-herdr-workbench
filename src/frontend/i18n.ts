@@ -150,8 +150,9 @@ export const en = {
   parkKeepRunning: "Park to sidebar (keep running)",
   settleKeepRunning: "Settle tab (keep running)",
   closeAndKill: "Close and terminate",
-  confirmClose: 'Close {kind} "{name}"? This will terminate {targets}.',
-  confirmCloseFallback: "its workspace",
+  confirmClose:
+    'Close {kind} "{name}"? Running terminal processes will be terminated ({targets}) and cannot be restored.',
+  confirmCloseEmpty: 'Close {kind} "{name}"? No terminals will be terminated.',
   "kind.space": "space",
   "kind.tab": "tab",
   "kind.pane": "pane",
@@ -572,8 +573,9 @@ export const zh: Record<MessageKey, string> = {
   parkKeepRunning: "收起到侧栏（保持运行）",
   settleKeepRunning: "收起（保持运行）",
   closeAndKill: "关闭并结束终端",
-  confirmClose: "关闭{kind}「{name}」？将结束 {targets}。",
-  confirmCloseFallback: "其中的工作区",
+  confirmClose:
+    "确定关闭{kind}「{name}」？正在运行的终端进程将被终止（{targets}），此操作不可撤销。",
+  confirmCloseEmpty: "确定关闭{kind}「{name}」？不会终止任何终端进程。",
   "kind.space": "空间",
   "kind.tab": "标签页",
   "kind.pane": "窗格",
