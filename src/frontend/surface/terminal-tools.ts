@@ -40,10 +40,28 @@ const URL_PROTOCOLS = new Set([
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const LINK_TOKEN_RE = /(?:[a-z][a-z0-9+.-]+:(?:\/\/)?[^\s<>"'`]+|(?:[\p{L}\p{N}~_$@./-])+)/giu;
 const LINK_PATH_RE = /^(?:file:\/\/|\.\.?\/|~\/|\/(?!\/)|\$\w+\/)/;
-function countChar(s: string, ch: string) {
-  let n = 0;
-  for (let i = 0; i < s.length; i++) if (s[i] === ch) n++;
-  return n;
+// Scan only the suffix. A greedy unanchored punctuation regex repeatedly
+// rescans long runs when they are followed by an ordinary URL character.
+function trimLinkToken(token: string) {
+  let end = token.length;
+  while (end && ".,;:!?".includes(token[end - 1]!)) end--;
+  if (end && ")]".includes(token[end - 1]!)) {
+    let parens = 0,
+      brackets = 0;
+    for (let i = 0; i < end; i++) {
+      if (token[i] === ")") parens++;
+      else if (token[i] === "(") parens--;
+      else if (token[i] === "]") brackets++;
+      else if (token[i] === "[") brackets--;
+    }
+    while (end) {
+      if (token[end - 1] === ")" && parens > 0) parens--;
+      else if (token[end - 1] === "]" && brackets > 0) brackets--;
+      else break;
+      end--;
+    }
+  }
+  return token.slice(0, end);
 }
 export function externalUrl(s: string) {
   const colon = s.indexOf(":");
@@ -71,23 +89,7 @@ export function terminalLinks(
   const out: SurfaceLink[] = [];
   // Consume the entire token, so t7 inside /tmp/t7 or a URL never resolves as an agent.
   for (const m of text.matchAll(LINK_TOKEN_RE)) {
-    const tokenText = m[0];
-    const raw = tokenText.replace(/[.,;:!?]+$/u, "").replace(/[)\]]+$/u, (s) => {
-      let excessParen = Math.max(0, countChar(tokenText, ")") - countChar(tokenText, "("));
-      let excessBracket = Math.max(0, countChar(tokenText, "]") - countChar(tokenText, "["));
-      let end = s.length;
-      while (end > 0) {
-        const c = s[end - 1];
-        if (c === ")" && excessParen > 0) {
-          excessParen--;
-          end--;
-        } else if (c === "]" && excessBracket > 0) {
-          excessBracket--;
-          end--;
-        } else break;
-      }
-      return s.slice(0, end);
-    });
+    const raw = trimLinkToken(m[0]);
     const value = raw.replace(/^\.+(?=[\p{L}\p{N}_])/u, ""),
       start = m.index! + raw.length - value.length;
     const url = externalUrl(raw),

@@ -12,7 +12,6 @@ import {
 import { consumeTouchScrollPixels } from "../model/touch-input.ts";
 import {
   AdaptivePtyScrollPacer,
-  encodeMouseWheel,
   normalizeWheelDeltaY,
   stepInertia,
   TouchVelocityTracker,
@@ -38,9 +37,10 @@ import {
   selectionController,
   terminalLinks,
 } from "./terminal-tools";
-import { oscClipboard, terminalClipboard, transferredFiles } from "./clipboard";
+import { watchClipboard, terminalClipboard, transferredFiles } from "./clipboard";
 import { sendKey, terminalShortcut } from "./keys";
 import { kittyMode, kittyKey, kittyStroke } from "./kitty-keys";
+import { pointerPosition, reportWheel } from "./mouse";
 import { graphicsLayer } from "./kitty-graphics";
 
 const enc = new TextEncoder();
@@ -659,9 +659,28 @@ function TerminalView(props: TerminalPaneProps) {
         pendingWrites.add(finish);
         term.write(bytes, finish);
       });
-    const coalescer = new HiddenWriteCoalescer((bytes) => graphics.write(bytes, write), {
-      pipelineForeground: true,
-    });
+    const clipboardFocused = () =>
+      session.ready &&
+      latest.current.visible !== false &&
+      latest.current.focused !== false &&
+      !document.hidden &&
+      document.hasFocus() &&
+      document.activeElement === term.textarea &&
+      intersecting;
+    let writingBackground = false;
+    const coalescer = new HiddenWriteCoalescer(
+      async (bytes, background) => {
+        writingBackground = background;
+        try {
+          await graphics.write(bytes, write);
+        } finally {
+          writingBackground = false;
+        }
+      },
+      {
+        pipelineForeground: true,
+      },
+    );
     const flushHidden = () => (coalescer.isBusy ? coalescer.flush() : null);
     ref.current = {
       term,
@@ -779,13 +798,18 @@ function TerminalView(props: TerminalPaneProps) {
       }),
     );
     subs.push(
-      term.parser.registerOscHandler(52, (data) => {
-        if (latest.current.settings?.clipboardWrite !== false && navigator.clipboard?.writeText) {
-          const text = oscClipboard(data);
-          if (text !== undefined) doAsync(navigator.clipboard.writeText(text));
-        }
-        return true;
-      }),
+      watchClipboard(
+        term,
+        () =>
+          !writingBackground &&
+          clipboardFocused() &&
+          el.clientWidth > 0 &&
+          el.clientHeight > 0 &&
+          latest.current.settings?.clipboardWrite !== false,
+        (text) => {
+          if (navigator.clipboard?.writeText) doAsync(navigator.clipboard.writeText(text));
+        },
+      ),
     );
     subs.push(
       term.registerLinkProvider({
@@ -932,8 +956,7 @@ function TerminalView(props: TerminalPaneProps) {
     let inertiaFrame = 0;
     let ptyFlushFrame = 0;
     let ptyScrollTimer: ReturnType<typeof setTimeout> | undefined;
-    let lastPointerCol = 1;
-    let lastPointerRow = 1;
+    let pointer = { col: 0, row: 0, x: 0, y: 0 };
     let localInertiaAccumPx = 0;
 
     const isLocalScrollback = () =>
@@ -942,21 +965,7 @@ function TerminalView(props: TerminalPaneProps) {
     const rowHeightPx = () => Math.max(12, el.clientHeight / Math.max(1, term.rows));
     const scrollSpeedSetting = () => finite(latest.current.settings?.scrollSpeed, 1, 0.1, 5);
     const updatePointerCell = (clientX: number, clientY: number) => {
-      const rect = el.getBoundingClientRect();
-      lastPointerCol = Math.max(
-        1,
-        Math.min(
-          term.cols,
-          Math.floor(((clientX - rect.left) / Math.max(1, rect.width)) * term.cols) + 1,
-        ),
-      );
-      lastPointerRow = Math.max(
-        1,
-        Math.min(
-          term.rows,
-          Math.floor(((clientY - rect.top) / Math.max(1, rect.height)) * term.rows) + 1,
-        ),
-      );
+      pointer = pointerPosition(term, screen, clientX, clientY);
     };
     const stopInertia = () => {
       if (inertiaFrame) {
@@ -986,17 +995,7 @@ function TerminalView(props: TerminalPaneProps) {
       const dir = lines < 0 ? "up" : "down";
       const mouseMode = term.modes.mouseTrackingMode;
       if (mouseMode !== "none") {
-        if (mouseMode === "x10") return;
-        const encoding = (
-          term as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } }
-        )._core?.coreMouseService?.activeEncoding;
-        const seq = encodeMouseWheel(
-          dir,
-          lastPointerCol,
-          lastPointerRow,
-          encoding === "DEFAULT",
-        ).repeat(steps);
-        input(enc.encode(seq));
+        reportWheel(term, lines, pointer);
       } else if (term.buffer.active.type === "alternate") {
         const seq = sendKey(dir, term.modes.applicationCursorKeysMode).repeat(steps);
         input(enc.encode(seq));
@@ -1287,7 +1286,11 @@ function TerminalView(props: TerminalPaneProps) {
           }
           schedulePtyFlush();
         }
-        return coalescer.push(bytes, latest.current.visible === false || document.hidden);
+        return coalescer.push(
+          bytes,
+          latest.current.visible === false || document.hidden,
+          !clipboardFocused() || latest.current.settings?.clipboardWrite === false,
+        );
       },
       ready() {
         setPhase("ready");

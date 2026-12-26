@@ -599,3 +599,39 @@ test("HerdrHost honors configured idleMs to keep hc connect warm across quick pa
   host.dispose();
   assert.equal(peers[0]!.stopped, 1);
 });
+
+test("link suffix trimming retains balanced brackets and scans long wrapped punctuation once", () => {
+  const live = new Set<string>();
+  const base = "https://example.test/";
+  const [link] = terminalLinks(base + "doc(x)[y])].", "t1", live);
+  assert.equal(link?.value, base + "doc(x)[y]");
+  const start = performance.now();
+  for (const char of [".", ")", "]", "!"]) {
+    const token = base + char.repeat(32768) + "z";
+    const links = terminalLinks(token + "!", "t1", live);
+    assert.equal(links.length, 1);
+    assert.equal(links[0]!.end, token.length);
+  }
+  assert.ok(performance.now() - start < 1000);
+});
+
+test("draining queued background or unfocused bytes does not promote their clipboard privileges", async () => {
+  for (const pipelineForeground of [true, false]) {
+    const flags: boolean[] = [];
+    const queue = new HiddenWriteCoalescer(
+      async (_bytes, background) => {
+        flags.push(background);
+      },
+      { pipelineForeground },
+    );
+    await queue.push(Uint8Array.of(1), true);
+    await queue.push(Uint8Array.of(2), false);
+    await queue.flush();
+    await queue.push(Uint8Array.of(3), false, true);
+    await queue.flush();
+    await queue.push(Uint8Array.of(4), false);
+    await queue.flush();
+    assert.deepEqual(flags, [true, true, false]);
+    queue.dispose();
+  }
+});

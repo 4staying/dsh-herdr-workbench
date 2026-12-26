@@ -15,7 +15,11 @@ import {
   hexOf,
   selectionPoints,
 } from "../src/frontend/surface/terminal-tools.ts";
-import { oscClipboard, terminalClipboard } from "../src/frontend/surface/clipboard.ts";
+import {
+  oscClipboard,
+  terminalClipboard,
+  watchClipboard,
+} from "../src/frontend/surface/clipboard.ts";
 import { sendKey, terminalShortcut } from "../src/frontend/surface/keys.ts";
 const write = (t: Terminal, b: string | Uint8Array) => new Promise<void>((r) => t.write(b, r));
 
@@ -242,4 +246,36 @@ test("hexOf parses #hex, rgb/rgba, and Chromium CSS Color 4 color(srgb ...) outp
   assert.equal(hexOf("transparent", "#181b21"), "#181b21");
   assert.ok(colorLuminance("#f7f7f7") > 0.5);
   assert.ok(colorLuminance("#181b21") < 0.1);
+});
+
+test("OSC 52 requires permission throughout each fragmented payload and resets on cancellation", async () => {
+  const t = new xterm.Terminal({ allowProposedApi: true });
+  let allow = false,
+    count = 0;
+  const sub = watchClipboard(
+    t,
+    () => allow,
+    () => {
+      count++;
+    },
+  );
+  try {
+    await write(t, "\x1b]52;c;QQ==");
+    allow = true;
+    await write(t, "\x07");
+    assert.equal(count, 0);
+    await write(t, "\x1b]52;c;");
+    allow = false;
+    await write(t, "QQ==");
+    allow = true;
+    await write(t, "\x07\x1b]52;c;QQ==\x18");
+    assert.equal(count, 0);
+    await write(t, "\x1b]52;c;QQ==\x07");
+    assert.equal(count, 1);
+    sub.dispose();
+    await write(t, "\x1b]52;c;QQ==\x07");
+    assert.equal(count, 1);
+  } finally {
+    t.dispose();
+  }
 });
