@@ -525,3 +525,24 @@ test("LightSgrAdapter stays in sync across aborted CSIs and embedded control byt
     }
   }
 });
+
+test("LightSgrAdapter handles large ST-terminated OSC streams in linear time", () => {
+  // Regression guard: searching to EOF for BEL per OSC was O(N^2) on hyperlink-heavy
+  // output (multi-megabyte replay froze the main thread for seconds).
+  const enc = new TextEncoder(),
+    line = "\x1b]8;;https://example.test/src/file.ts\x1b\\src/file.ts\x1b]8;;\x1b\\\r\n";
+  const reps = 32000;
+  const bytes = enc.encode(line.repeat(reps));
+  assert.ok(bytes.length > 1_500_000);
+  const a = new LightSgrAdapter(true);
+  const started = Date.now();
+  const out = a.push(bytes);
+  const tail = a.flush();
+  assert.equal(tail.byteLength, 0);
+  // Nothing dark-truecolor in pure OSC links: returned zero-copy unchanged.
+  assert.equal(out, bytes);
+  assert.ok(
+    Date.now() - started < 2000,
+    "OSC-heavy stream must be processed linearly, well under the O(N^2) budget",
+  );
+});

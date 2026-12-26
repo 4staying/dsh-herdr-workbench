@@ -192,30 +192,34 @@ export class LightSgrAdapter {
 
     while (i < buf.length) {
       if (mode !== MODE_GROUND) {
-        // Inside an OSC/DCS/APC string: pass payload through verbatim. Native
-        // indexOf skips whole chunks at a time without buffering them.
+        // Inside an OSC/DCS/APC string: pass payload through verbatim with O(1)
+        // extra memory. Never scan for BEL past the next ESC — searching the whole
+        // remaining buffer per OSC would be O(N^2) on ESC-ST-terminated strings.
         const j = buf.indexOf(ESC, i);
-        const bel = mode === MODE_OSC ? buf.indexOf(BEL, i) : -1;
-        const end = j === -1 ? bel : bel === -1 ? j : Math.min(j, bel);
-        if (end === -1) {
+        const limit = j === -1 ? buf.length : j;
+        if (mode === MODE_OSC) {
+          let p = i;
+          while (p < limit && buf[p] !== BEL) p++;
+          if (p < limit) {
+            i = p + 1; // BEL terminator consumed verbatim.
+            mode = MODE_GROUND;
+            continue;
+          }
+        }
+        if (j === -1) {
           i = buf.length;
           break;
         }
-        if (buf[end] === BEL) {
-          i = end + 1;
-          mode = MODE_GROUND;
-          continue;
-        }
-        if (end + 1 >= buf.length) {
-          holdTail(end, MODE_GROUND); // Trailing ESC inside string may begin ST.
+        if (j + 1 >= buf.length) {
+          holdTail(j, MODE_GROUND); // Trailing ESC inside string may begin ST.
           break;
         }
-        if (buf[end + 1] === 92 /* \ */) {
-          i = end + 2; // ST terminator consumed verbatim.
+        if (buf[j + 1] === 92 /* \ */) {
+          i = j + 2; // ST terminator consumed verbatim.
           mode = MODE_GROUND;
           continue;
         }
-        i = end; // ESC aborts the string and starts a new escape sequence.
+        i = j; // ESC aborts the string and starts a new escape sequence.
         mode = MODE_GROUND;
         continue;
       }
