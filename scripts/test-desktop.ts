@@ -60,12 +60,16 @@ if (!process.versions.electron) {
     await f;
   };
   // This is the only credential provider present. Connection creates its own per-fixture signing key.
-  let scratchRecord: unknown;
+  const scratchRecords = new Map<string, unknown>();
   host.provide("credentials");
   host.set("credentials", {
-    async modifyRecord(_key: unknown, change: (record: unknown) => Promise<unknown>) {
-      scratchRecord = (await change(scratchRecord)) ?? scratchRecord;
-      return scratchRecord;
+    async readRecord(key: string) {
+      return scratchRecords.get(key);
+    },
+    async modifyRecord(key: string, change: (record: unknown) => Promise<unknown>) {
+      const next = await change(scratchRecords.get(key));
+      if (next !== undefined) scratchRecords.set(key, next);
+      return scratchRecords.get(key);
     },
   });
   let auth: any;
@@ -78,7 +82,14 @@ if (!process.versions.electron) {
     const workbenchFiber = host.plugin(Workbench, { hcPath: "/fixture/no-hc-may-run" });
     fibers.push(workbenchFiber);
     await workbenchFiber;
-    // A conservative replacement before any business calls. Any unexpected call other than attach fails immediately.
+    // Replace core before any business calls. No real process or terminal may be started.
+    const launch = {
+      machine: "",
+      space: "s1",
+      tab: "tab1",
+      display: { bg: "#eceae3", fg: "#1f2328", cursor: "#3664c2", cell: [8, 16] },
+      size: { cols: 80, rows: 24 },
+    };
     let sent: Buffer[] = [];
     let sizes: number[][] = [];
     let detached = 0;
@@ -111,6 +122,10 @@ if (!process.versions.electron) {
         assert.equal(path, "/fixture/bin/hc");
         return host.herdrWorkbench.core.coreCandidates();
       },
+      async run(request: unknown) {
+        assert.deepEqual(request, launch);
+        return "fixture/t1";
+      },
       async attach(request: any) {
         assert.equal(request.terminal, "fixture/t1");
         let stop!: () => void;
@@ -140,10 +155,38 @@ if (!process.versions.electron) {
     const authority = "localhost";
     const base = `http://${authority}/`;
     assert.deepEqual(hc.admit({ headers: { host: authority } }), { rejection: 401 });
+    // Newer Desktop builds register /connect through a separate authentication
+    // plugin. Keep the real provider and gateway, with an in-memory route only.
+    let authorize = hc.authorizeConnect?.bind(hc);
+    let entry: string;
+    if (typeof hc.authenticatedUrl === "function") {
+      entry = hc.authenticatedUrl(base);
+    } else {
+      host.provide("webServer");
+      host.set("webServer", {
+        protocol: "http:",
+        register(route: { path: string; handler: Function }) {
+          if (route.path === "/connect") authorize = route.handler.bind(route);
+          return () => {};
+        },
+      });
+      await mount(host, await load("dsh-host-authentication-token"));
+      const entries: { url: string }[] = [];
+      host.emit("webserver/entry-url", base, entries);
+      assert.ok(entries[0]?.url);
+      entry = entries[0].url;
+      assert.equal(typeof authorize, "function");
+    }
+    const admitConnection = (headers: Record<string, string>) => {
+      if (hc.admitConnection) return hc.admitConnection({ headers });
+      const { peer } = hc.admit({ headers });
+      assert.ok(peer);
+      return { peer, release: () => peer.dispose() };
+    };
     function exchange(token: string) {
       let status = 0;
       let headers: Record<string, string> = {};
-      hc.authorizeConnect(
+      authorize(
         {
           method: "GET",
           url: `/connect?token=${encodeURIComponent(token)}&interactions=none`,
@@ -159,13 +202,13 @@ if (!process.versions.electron) {
       );
       return { status, headers };
     }
-    const token = new URL(hc.authenticatedUrl(base)).searchParams.get("token");
+    const token = new URL(entry).searchParams.get("token");
     assert.ok(token);
     assert.equal(exchange("wrong").status, 401);
     const issued = exchange(token);
     assert.equal(issued.status, 302);
     const cookie = issued.headers["set-cookie"].split(";")[0];
-    auth = hc.admitConnection({ headers: { host: authority, cookie } });
+    auth = admitConnection({ host: authority, cookie });
     assert.ok(auth.peer);
     assert.equal(auth.peer.interactions, "none");
     assert.deepEqual(hc.admit({ headers: { host: "untrusted.invalid", cookie } }), {
@@ -207,6 +250,7 @@ if (!process.versions.electron) {
     const unmountRemote = await client.remote.$mount(TYPERT_REMOTE);
     const api = client.remote.herdrWorkbench;
     assert.deepEqual(await api.screens({}), { ok: true, value: [] });
+    assert.deepEqual(await api.run(launch), { ok: true, value: "fixture/t1" });
     const cand = await api.coreCandidates({});
     assert.equal(cand.ok, true);
     assert.equal(cand.value.selectedPath, "/fixture/bin/hc");
@@ -263,7 +307,7 @@ if (!process.versions.electron) {
         },
         socket: async (url, c) => {
           assert.equal(url.pathname, "/api/remote.mux");
-          const admission = hc.admitConnection({ headers: { host: authority, cookie: c } });
+          const admission = admitConnection({ host: authority, cookie: c });
           assert.ok(admission.peer);
           return {
             close() {

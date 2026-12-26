@@ -1,4 +1,4 @@
-import type { WorkbenchClient } from "../../protocol/index.ts";
+import type { MethodInput, WorkbenchClient } from "../../protocol/index.ts";
 import {
   LayoutStore,
   createScreen,
@@ -70,6 +70,10 @@ function save(key: string, value: unknown) {
 }
 export class Workspace {
   api: WorkbenchClient;
+  /** Sample the launching window at dispatch time, including the first empty tab. */
+  launchView?: (
+    kind: "space" | "tab" | "right" | "down",
+  ) => Pick<MethodInput<"run">, "display" | "size"> | undefined;
   machine = load("machine", "");
   machines: any[] = [];
   hello: any = null;
@@ -778,6 +782,7 @@ export class Workspace {
       };
       terminal = await this.api.call("run", {
         ...request,
+        ...this.launchView?.(kind),
         follow: !args.folder && !!cwd,
       });
       if (!terminal) throw Error("No address returned by core");

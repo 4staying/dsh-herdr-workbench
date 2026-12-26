@@ -30,10 +30,8 @@ test("KittyFramer keeps ordinary ANSI bursts as a single zero-split frame", () =
   const tricky = Buffer.from("a\x1b\x1b_Ga=T,i=1;AA==\x1b\\b\x1b_\x1b_Ga=d\x1b\\c");
   const out = new KittyFramer().feed(tricky);
   const bytes = Buffer.concat(out.filter((x): x is Uint8Array => x instanceof Uint8Array));
-  const cmds = out
-    .filter((x): x is { graphics: string } => !(x instanceof Uint8Array))
-    .map((x) => x.graphics);
-  assert.equal(bytes.toString(), "a\x1bb\x1b_c");
+  const cmds = out.filter((x): x is { graphics: string } => "graphics" in x).map((x) => x.graphics);
+  assert.equal(bytes.toString(), "a\x1b\x1b_\x1b\\b\x1b_\x1b_\x1b\\c");
   assert.deepEqual(cmds, ["a=T,i=1;AA==", "a=d"]);
 });
 
@@ -240,7 +238,7 @@ test("HiddenWriteCoalescer batches hidden bursts, preserves FIFO order, flushes 
   // Transition from hidden to visible preserves strict FIFO order across buffered + new bytes.
   await coalescer.push(Buffer.from("first-"), true);
   await coalescer.push(Buffer.from("second"), false);
-  assert.equal(delivered.at(-1), "first-second");
+  assert.deepEqual(delivered.slice(-2), ["first-", "second"]);
 
   coalescer.dispose();
 });
@@ -379,18 +377,18 @@ test("KittyFramer decodes large ASCII APC payloads accurately and drops oversize
   const f = new KittyFramer();
   const payload = "A".repeat(40_000);
   const out = f.feed(Buffer.from(`pre\x1b_Ga=t,f=100;${payload}\x1b\\post`));
-  assert.equal(out.length, 3);
+  assert.equal(out.length, 5);
   assert.equal(Buffer.from(out[0] as Uint8Array).toString(), "pre");
-  assert.deepEqual(out[1], { graphics: `a=t,f=100;${payload}` });
-  assert.equal(Buffer.from(out[2] as Uint8Array).toString(), "post");
+  assert.deepEqual(out[3], { graphics: `a=t,f=100;${payload}` });
+  assert.equal(Buffer.from(out[4] as Uint8Array).toString(), "post");
 
   const huge = "B".repeat(70_000);
   const dropped = new KittyFramer().feed(Buffer.from(`ok1\x1b_G${huge}\x1b\\ok2`));
   assert.equal(
     Buffer.concat(dropped.filter((x): x is Uint8Array => x instanceof Uint8Array)).toString(),
-    "ok1ok2",
+    "ok1\x1b_\x1b\\ok2",
   );
-  assert.equal(dropped.filter((x) => !(x instanceof Uint8Array)).length, 0);
+  assert.equal(dropped.filter((x) => "graphics" in x).length, 0);
 });
 
 test("listBinaries parallel discovery preserves deterministic priority order and symlink deduplication", async () => {
@@ -600,4 +598,70 @@ test("HerdrHost honors configured idleMs to keep hc connect warm across quick pa
   // Explicit dispose closes immediately without waiting for idleMs.
   host.dispose();
   assert.equal(peers[0]!.stopped, 1);
+});
+
+test("link suffix trimming retains balanced brackets and scans long wrapped punctuation once", () => {
+  const live = new Set<string>();
+  const base = "https://example.test/";
+  const [link] = terminalLinks(base + "doc(x)[y])].", "t1", live);
+  assert.equal(link?.value, base + "doc(x)[y]");
+  const start = performance.now();
+  for (const char of [".", ")", "]", "!"]) {
+    const token = base + char.repeat(32768) + "z";
+    const links = terminalLinks(token + "!", "t1", live);
+    assert.equal(links.length, 1);
+    assert.equal(links[0]!.end, token.length);
+  }
+  assert.ok(performance.now() - start < 1000);
+});
+
+test("a focus change neither promotes queued data nor blocks the next focused clipboard write", async () => {
+  for (const pipelineForeground of [true, false]) {
+    const flags: boolean[] = [];
+    const queue = new HiddenWriteCoalescer(
+      async (_bytes, background) => {
+        flags.push(background);
+      },
+      { pipelineForeground },
+    );
+    await queue.push(Uint8Array.of(1), true);
+    await queue.push(Uint8Array.of(2), false);
+    await queue.flush();
+    await queue.push(Uint8Array.of(3), false, true);
+    await queue.flush();
+    await queue.push(Uint8Array.of(4), false);
+    await queue.flush();
+    assert.deepEqual(flags, [true, false, true, false]);
+    queue.dispose();
+  }
+});
+
+test("buffered focus changes preserve FIFO and batching behind a slow render", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const delivered: Array<[number[], boolean]> = [];
+  const queue = new HiddenWriteCoalescer(
+    async (bytes, blocked) => {
+      delivered.push([[...bytes], blocked]);
+      await pending;
+    },
+    { pipelineForeground: true },
+  );
+  await queue.push(Uint8Array.of(1), false);
+  await queue.push(Uint8Array.of(2), true);
+  await queue.push(Uint8Array.of(3), false, true);
+  await queue.push(Uint8Array.of(4), false);
+  await queue.push(Uint8Array.of(5), false);
+  await queue.push(Uint8Array.of(6), false, true);
+  release();
+  await queue.flush();
+  assert.deepEqual(delivered, [
+    [[1], false],
+    [[2, 3], true],
+    [[4, 5], false],
+    [[6], true],
+  ]);
+  queue.dispose();
 });

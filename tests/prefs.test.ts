@@ -86,3 +86,20 @@ test("valid stored values are preserved and the key map is validated", () => {
     args: { id: "sidebar", px: 320 },
   });
 });
+
+test("automatic contrast is distinct from explicit 1 and survives a preferences round trip", () => {
+  assert.equal(defaults().minimumContrastRatio, undefined);
+  assert.equal(
+    cleanPrefs({ minimumContrastRatio: "1", softenDarkBackgrounds: "true" }).softenDarkBackgrounds,
+    false,
+  );
+  for (const ratio of [undefined, 1, 2.2, 4.5]) {
+    const restored = cleanPrefs(
+      JSON.parse(
+        JSON.stringify({ ...defaults(), minimumContrastRatio: ratio, softenDarkBackgrounds: true }),
+      ),
+    );
+    assert.equal(restored.minimumContrastRatio, ratio);
+    assert.equal(restored.softenDarkBackgrounds, true);
+  }
+});

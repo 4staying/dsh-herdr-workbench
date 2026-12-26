@@ -1,3 +1,5 @@
+import xterm from "@xterm/xterm";
+import { pointerPosition, reportWheel } from "../src/frontend/surface/mouse.ts";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -10,7 +12,6 @@ import {
   DPAD_KEYS,
   INITIAL_STICKY_MODIFIERS,
   setBoundedDraft,
-  sgrMouseWheel,
   shouldShowTouchDock,
   shouldSubmitComposerEnter,
   shouldSuppressAutoKeyboard,
@@ -22,7 +23,6 @@ import {
 } from "../src/frontend/model/touch-input.ts";
 import {
   AdaptivePtyScrollPacer,
-  encodeMouseWheel,
   MacTrackpadMomentumDetector,
   normalizeWheelDeltaY,
   stepInertia,
@@ -286,7 +286,7 @@ test("mobile floating trigger position sanitizes, clamps, and snaps cleanly to v
   assert.equal(rightSnap.yRatio, 1);
 });
 
-test("touch scroll pixel accumulator and SGR mouse wheel encoding produce accurate scroll steps", () => {
+test("touch scroll pixel accumulator produces accurate scroll steps", () => {
   const s1 = consumeTouchScrollPixels(35, 16);
   assert.equal(s1.lines, 2);
   assert.equal(s1.remainderPx, 3);
@@ -294,9 +294,6 @@ test("touch scroll pixel accumulator and SGR mouse wheel encoding produce accura
   const s2 = consumeTouchScrollPixels(-25, 16);
   assert.equal(s2.lines, -1);
   assert.equal(s2.remainderPx, -9);
-
-  assert.equal(sgrMouseWheel("up", 12, 5), "\x1b[<64;12;5M");
-  assert.equal(sgrMouseWheel("down", 0, -3), "\x1b[<65;1;1M");
 });
 
 test("shouldSubmitComposerEnter differentiates desktop Enter from touch virtual Return", () => {
@@ -434,15 +431,10 @@ test("AdaptivePtyScrollPacer stays responsive locally & on fast SSH while protec
   );
 });
 
-test("normalizeWheelDeltaY and encodeMouseWheel handle wheel modes and legacy VT200", () => {
+test("normalizeWheelDeltaY handles all wheel modes", () => {
   assert.equal(normalizeWheelDeltaY({ deltaY: 24, deltaMode: 0 }, 16, 30), 24);
   assert.equal(normalizeWheelDeltaY({ deltaY: 3, deltaMode: 1 }, 16, 30), 48);
   assert.equal(normalizeWheelDeltaY({ deltaY: 1, deltaMode: 2 }, 16, 30), 480);
-
-  assert.equal(encodeMouseWheel("up", 5, 10, false), "\x1b[<64;5;10M");
-  assert.equal(encodeMouseWheel("down", 5, 10, true), `\x1b[M${String.fromCharCode(97, 37, 42)}`);
-  // Coordinates beyond VT200 223 limit fall back to SGR safely.
-  assert.equal(encodeMouseWheel("up", 240, 10, true), "\x1b[<64;240;10M");
 });
 
 test("MacTrackpadMomentumDetector separates real macOS flick momentum from steady or re-accelerating finger drags", () => {
@@ -567,4 +559,39 @@ test("90-event macOS trackpad flick feels effortless locally while protecting sl
   );
   assert.ok(remoteSim.totalBursts <= 5, `too many remote bursts: ${remoteSim.totalBursts}`);
   assert.equal(remoteSim.remainingBacklog, 0);
+});
+
+test("paced wheel events use native binary, SGR cell and SGR pixel paths without protocol fallback", async () => {
+  const term = new xterm.Terminal({ cols: 260, rows: 25 });
+  const write = (s: string) => new Promise<void>((done) => term.write(s, done));
+  const binary: number[][] = [],
+    data: string[] = [];
+  term.onBinary((s) => binary.push(Array.from(s, (c) => c.charCodeAt(0))));
+  term.onData((s) => data.push(s));
+  const screen = {
+    clientWidth: 2080,
+    clientHeight: 400,
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 1040, height: 200 }),
+  } as HTMLElement;
+  const point = pointerPosition(term, screen, 391, 48);
+  try {
+    assert.deepEqual(point, { col: 95, row: 3, x: 762, y: 56 });
+    await write("\x1b[?1000h");
+    reportWheel(term, -2, point);
+    reportWheel(term, 1, { ...point, col: 222 });
+    reportWheel(term, 1, { ...point, col: 223 });
+    assert.deepEqual(binary, [
+      [27, 91, 77, 96, 128, 36],
+      [27, 91, 77, 96, 128, 36],
+      [27, 91, 77, 97, 255, 36],
+    ]);
+    assert.deepEqual(data, []);
+    await write("\x1b[?1006h");
+    reportWheel(term, -1, point);
+    await write("\x1b[?1016h");
+    reportWheel(term, 1, point);
+    assert.deepEqual(data, ["\x1b[<64;96;4M", "\x1b[<65;762;56M"]);
+  } finally {
+    term.dispose();
+  }
 });

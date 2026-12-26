@@ -1,4 +1,5 @@
 import type { Readable, Writable } from "node:stream";
+import { ProtocolError } from "../protocol/errors.ts";
 
 export type Fields = Record<string, any>;
 export const METHODS = [
@@ -613,8 +614,17 @@ export class Wire {
         throw signal.reason;
       }
       signal.addEventListener("abort", ch.detach, { once: true });
-      const send = (kind: number, p: Uint8Array) => {
-        if (!ch.live || this.dead) throw new Error("Terminal detached; input not sent");
+      const send = (kind: number, p: Uint8Array, userInput = false) => {
+        // A core close ends the uplink before the viewer finishes draining
+        // its output. Ignore stale metadata and automatic VT replies (also
+        // on older cores where automatic replies use the normal data kind).
+        // Throwing on these would cancel the unread bytes and exit status.
+        if (!ch.live && !userInput) return;
+        if (!ch.live || this.dead)
+          throw new ProtocolError("Terminal detached; input not sent", {
+            code: "unavailable",
+            kind: "terminal_detached",
+          });
         this.send(id, kind, p);
       };
       const credit = (n: number) => {
@@ -643,7 +653,7 @@ export class Wire {
           }
         })(),
         input: (bytes: Uint8Array, auto = false) => {
-          if (bytes.length) send(auto && automatic ? Kind.automatic : Kind.data, bytes);
+          if (bytes.length) send(auto && automatic ? Kind.automatic : Kind.data, bytes, !auto);
         },
         resize: (cols: number, rows: number) => {
           dimensions(cols, rows);

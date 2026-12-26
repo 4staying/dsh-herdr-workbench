@@ -12,7 +12,6 @@ import {
 import { consumeTouchScrollPixels } from "../model/touch-input.ts";
 import {
   AdaptivePtyScrollPacer,
-  encodeMouseWheel,
   normalizeWheelDeltaY,
   stepInertia,
   TouchVelocityTracker,
@@ -27,21 +26,21 @@ import type {
   TerminalSettings,
   WorkbenchTheme,
 } from "./contracts";
+import { displayOf, deviceCell, terminalTheme, terminalColors } from "./terminal-colors";
 import { Attachment } from "./attachment";
 import { HiddenWriteCoalescer } from "./coalescer";
 import {
-  colorLuminance,
   externalUrl,
-  hexOf,
   listenInput,
   logicalLine,
   searchView,
   selectionController,
   terminalLinks,
 } from "./terminal-tools";
-import { oscClipboard, terminalClipboard, transferredFiles } from "./clipboard";
+import { watchClipboard, terminalClipboard, transferredFiles } from "./clipboard";
 import { sendKey, terminalShortcut } from "./keys";
 import { kittyMode, kittyKey, kittyStroke } from "./kitty-keys";
+import { pointerPosition, reportWheel } from "./mouse";
 import { graphicsLayer } from "./kitty-graphics";
 
 const enc = new TextEncoder();
@@ -60,156 +59,10 @@ function appearance(s?: TerminalSettings) {
     fontFamily: s?.fontFamily || "ui-monospace, SFMono-Regular, Consolas, monospace",
     scrollback: Math.floor(finite(s?.scrollback, 10000, 0, 100000)),
     lineHeight: finite(s?.lineHeight, 1, 1, 2),
-    minimumContrastRatio: finite(s?.minimumContrastRatio, 1, 1, 21),
     macOptionIsMeta: s?.macOptionIsMeta ?? false,
     fontWeight: finite(s?.fontWeight, 500, 100, 900),
     fontWeightBold: finite(s?.fontWeightBold, 700, 100, 900),
     scrollSensitivity: finite(s?.scrollSpeed, 1, 0.1, 5),
-  };
-}
-const colour = (v: unknown, fallback: string) =>
-  typeof v === "string" ? hexOf(v, fallback) : fallback;
-function rgba(hex: string, alpha: number) {
-  const n = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return `rgba(${n[0]}, ${n[1]}, ${n[2]}, ${alpha})`;
-}
-const ANSI_DARK = {
-  black: "#2b303b",
-  red: "#e06c75",
-  green: "#7bc275",
-  yellow: "#e0af68",
-  blue: "#7aa2f7",
-  magenta: "#bb9af7",
-  cyan: "#6ec6d4",
-  white: "#cfd6e3",
-  brightBlack: "#636d83",
-  brightRed: "#f08a92",
-  brightGreen: "#9ad694",
-  brightYellow: "#ecc688",
-  brightBlue: "#9bb9fa",
-  brightMagenta: "#d0b7fa",
-  brightCyan: "#8fd8e3",
-  brightWhite: "#e6edf3",
-};
-const ANSI_WARM_DARK = {
-  black: "#322e29",
-  red: "#ea6962",
-  green: "#a9b665",
-  yellow: "#d8a657",
-  blue: "#7daea3",
-  magenta: "#d3869b",
-  cyan: "#89b482",
-  white: "#d4c8b4",
-  brightBlack: "#7c7265",
-  brightRed: "#f2857f",
-  brightGreen: "#beca7e",
-  brightYellow: "#e5bc77",
-  brightBlue: "#9bc4bb",
-  brightMagenta: "#e2a2b4",
-  brightCyan: "#a3c99c",
-  brightWhite: "#efe7d6",
-};
-const ANSI_LIGHT = {
-  black: "#2a2d32",
-  red: "#b8322a",
-  green: "#257845",
-  yellow: "#945a0c",
-  blue: "#2c5db5",
-  magenta: "#7646b8",
-  cyan: "#197074",
-  white: "#6c7078",
-  brightBlack: "#5c6068",
-  brightRed: "#cf3f37",
-  brightGreen: "#1d6338",
-  brightYellow: "#7d4a07",
-  brightBlue: "#204c9e",
-  brightMagenta: "#6136a1",
-  brightCyan: "#135d61",
-  brightWhite: "#2a2d32",
-};
-const PRESET_THEMES = {
-  "soft-dark": {
-    background: "#181b21",
-    foreground: "#e2e8f0",
-    cursor: "#7aa2f7",
-    cursorAccent: "#181b21",
-    selectionBackground: "rgba(122, 162, 247, 0.28)",
-    ...ANSI_DARK,
-  },
-  "warm-dark": {
-    background: "#1f1d1a",
-    foreground: "#ece4d4",
-    cursor: "#d8a657",
-    cursorAccent: "#1f1d1a",
-    selectionBackground: "rgba(216, 166, 87, 0.28)",
-    ...ANSI_WARM_DARK,
-  },
-  "paper-light": {
-    background: "#eceae3",
-    foreground: "#1f2328",
-    cursor: "#3664c2",
-    cursorAccent: "#eceae3",
-    selectionBackground: "rgba(54, 100, 194, 0.2)",
-    ...ANSI_LIGHT,
-  },
-} as const;
-/** Terminal colours use the selected eye-comfort preset, or follow DSH's theme
- * when set to "follow-dsh". */
-function terminalTheme(el: HTMLElement, preset?: WorkbenchTheme) {
-  if (preset && preset !== "follow-dsh" && preset in PRESET_THEMES)
-    return { ...PRESET_THEMES[preset] };
-  const surface = (el.closest?.(".hd-term") as HTMLElement | null) ?? el;
-  const style = getComputedStyle(surface),
-    background = hexOf(style.backgroundColor, "#181b21"),
-    rawForeground = hexOf(style.color, "#d8dee9"),
-    accent = hexOf(
-      style.getPropertyValue("--accent") ||
-        style.getPropertyValue("--dsw-alias-state-business-primary") ||
-        style.getPropertyValue("--dsw-alias-brand-primary"),
-      "#4176e6",
-    ),
-    bgLum = colorLuminance(background),
-    light = bgLum > 0.5,
-    foreground =
-      Math.abs(bgLum - colorLuminance(rawForeground)) < 0.25
-        ? light
-          ? "#24292f"
-          : "#d8dee9"
-        : rawForeground;
-  return {
-    background,
-    foreground,
-    cursor: accent,
-    cursorAccent: background,
-    selectionBackground: rgba(accent, light ? 0.22 : 0.3),
-    ...(light ? ANSI_LIGHT : ANSI_DARK),
-  };
-}
-// Device-pixel cell and actual colours of what is drawn, as the native client reports.
-function displayOf(term: Terminal): SurfaceDisplay | undefined {
-  const el = term.element,
-    screen = el?.querySelector<HTMLElement>(".xterm-screen");
-  if (!el || !screen || term.cols < 1 || term.rows < 1) return;
-  const rect = screen.getBoundingClientRect();
-  if (rect.width < term.cols || rect.height < term.rows) return;
-  const ratio = window.devicePixelRatio || 1,
-    theme = term.options.theme ?? {};
-  const fg =
-    typeof theme.foreground === "string"
-      ? hexOf(theme.foreground, "#e1e5eb")
-      : colour(getComputedStyle(screen).color, "#e1e5eb");
-  const bg =
-    typeof theme.background === "string"
-      ? hexOf(theme.background, "#101318")
-      : colour(getComputedStyle(el).backgroundColor, "#101318");
-  return {
-    fg,
-    bg,
-    cursor: colour(theme.cursor, fg),
-    cell: [
-      Math.max(1, Math.round((rect.width / term.cols) * ratio)),
-      Math.max(1, Math.round((rect.height / term.rows) * ratio)),
-    ],
   };
 }
 // Shared DSH theme observer: only active while at least one "follow-dsh" pane is mounted.
@@ -282,9 +135,61 @@ function letterSpacingOf(o: ReturnType<typeof appearance>, cellWidth?: number) {
   return char ? Math.round(char * (factor - 1)) : 0;
 }
 
+const mountedTerminals = new WeakMap<HTMLElement, Terminal>();
+
+/** Before run, reuse a live cell measurement, but never inherit OSC colors
+ * from the program already running. With an empty workspace only the font
+ * is measurable. Let core choose a grid until the new pane is laid out. */
+export function initialTerminalView(
+  root: HTMLElement,
+  settings: TerminalSettings,
+  kind: "space" | "tab" | "right" | "down",
+) {
+  const active = root.querySelector<HTMLElement>(".hd-tab-layer-active") ?? root;
+  const el =
+    active.querySelector<HTMLElement>('.hd-leaf[data-active="true"] .hd-term-host') ??
+    active.querySelector<HTMLElement>(".hd-term-host");
+  const term = el && mountedTerminals.get(el);
+  const measured = term && displayOf(term);
+  const makeDisplay = (node: HTMLElement, cell: SurfaceDisplay["cell"]): SurfaceDisplay => {
+    const { background: bg, foreground: fg, cursor } = terminalTheme(node, settings.theme);
+    return { fg, bg, cursor, cell };
+  };
+  if (el && term && measured) {
+    const display = makeDisplay(el, measured.cell);
+    // Do not advertise one split's dimensions for a new full-size tab.
+    if (kind === "right" || kind === "down" || active.querySelector(".hd-split"))
+      return { display };
+    return { display, size: { cols: term.cols, rows: term.rows } };
+  }
+  const sample = document.createElement("span");
+  const font = appearance(settings);
+  sample.textContent = "W";
+  Object.assign(sample.style, {
+    position: "absolute",
+    visibility: "hidden",
+    pointerEvents: "none",
+    fontFamily: font.fontFamily,
+    fontSize: font.fontSize + "px",
+    fontWeight: String(font.fontWeight),
+    lineHeight: "normal",
+    letterSpacing: letterSpacingOf(font, settings.cellWidth) + "px",
+    backgroundColor: "var(--bg-term)",
+    color: "var(--text)",
+  });
+  (root.querySelector(".hd-composition") ?? root).append(sample);
+  try {
+    const { width, height } = sample.getBoundingClientRect();
+    if (width < 1 || height < 1) return;
+    return { display: makeDisplay(sample, deviceCell(width, height * font.lineHeight)) };
+  } finally {
+    sample.remove();
+  }
+}
+
 function appearanceKey(s?: TerminalSettings) {
   const o = appearance(s);
-  return `${o.fontSize}|${o.fontFamily}|${o.scrollback}|${o.lineHeight}|${o.minimumContrastRatio}|${o.macOptionIsMeta}|${o.fontWeight}|${o.fontWeightBold}|${o.scrollSensitivity}|${finite(s?.cellWidth, 1, 0.8, 2)}`;
+  return `${o.fontSize}|${o.fontFamily}|${o.scrollback}|${o.lineHeight}|${s?.minimumContrastRatio ?? "auto"}|${!!s?.softenDarkBackgrounds}|${o.macOptionIsMeta}|${o.fontWeight}|${o.fontWeightBold}|${o.scrollSensitivity}|${finite(s?.cellWidth, 1, 0.8, 2)}`;
 }
 
 // Search state is viewer-local, bounded and not written to core or storage.
@@ -376,6 +281,7 @@ function TerminalView(props: TerminalPaneProps) {
     measure(force?: boolean): void;
     view(): void;
     applyTheme(): void;
+    syncColors(): void;
     restoreScroll(): void;
     flushHidden(): Promise<void> | null;
     appliedSettingsKey: string;
@@ -454,6 +360,8 @@ function TerminalView(props: TerminalPaneProps) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    mountedTerminals.set(el, term);
+    const screen = el.querySelector<HTMLElement>(".xterm-screen") ?? el;
     // On mobile/touch/narrow screens, keep the OS virtual keyboard closed unless the
     // user explicitly invokes terminal.focus (e.g. via the TouchDock keyboard button).
     let explicitSoftKeyboard = false;
@@ -492,7 +400,7 @@ function TerminalView(props: TerminalPaneProps) {
       if (nextKey === lastThemeKey) return;
       lastThemeKey = nextKey;
       term.options.theme = nextTheme;
-      session?.facts();
+      colors.sync();
     };
     syncThemeSubscription(initialThemePreset);
     let measureFrame = 0;
@@ -519,6 +427,7 @@ function TerminalView(props: TerminalPaneProps) {
       measureFrame = requestAnimationFrame(() => {
         measureFrame = 0;
         measure();
+        session.facts();
         view();
       });
     }
@@ -533,6 +442,8 @@ function TerminalView(props: TerminalPaneProps) {
       });
     }
     const session = new Attachment(term.cols, term.rows, () => displayOf(term));
+    const colors = terminalColors(term, () => latest.current.settings, scheduleMeasure);
+    subs.push(colors);
     const search = new SearchAddon();
     search.activate(searchView(term));
     const cb = (q: string, previous: boolean) => {
@@ -748,9 +659,28 @@ function TerminalView(props: TerminalPaneProps) {
         pendingWrites.add(finish);
         term.write(bytes, finish);
       });
-    const coalescer = new HiddenWriteCoalescer((bytes) => graphics.write(bytes, write), {
-      pipelineForeground: true,
-    });
+    const clipboardFocused = () =>
+      session.ready &&
+      latest.current.visible !== false &&
+      latest.current.focused !== false &&
+      !document.hidden &&
+      document.hasFocus() &&
+      document.activeElement === term.textarea &&
+      intersecting;
+    let writingBackground = false;
+    const coalescer = new HiddenWriteCoalescer(
+      async (bytes, background) => {
+        writingBackground = background;
+        try {
+          await graphics.write(bytes, write);
+        } finally {
+          writingBackground = false;
+        }
+      },
+      {
+        pipelineForeground: true,
+      },
+    );
     const flushHidden = () => (coalescer.isBusy ? coalescer.flush() : null);
     ref.current = {
       term,
@@ -760,6 +690,7 @@ function TerminalView(props: TerminalPaneProps) {
       measure,
       view,
       applyTheme,
+      syncColors: colors.sync,
       restoreScroll,
       flushHidden,
       appliedSettingsKey: appearanceKey(latest.current.settings),
@@ -767,6 +698,8 @@ function TerminalView(props: TerminalPaneProps) {
     };
     const resizeObserver = new ResizeObserver(scheduleMeasure);
     resizeObserver.observe(el);
+    resizeObserver.observe(screen);
+    window.addEventListener("resize", scheduleMeasure, opts);
     const io =
       typeof IntersectionObserver === "function"
         ? new IntersectionObserver((items) => {
@@ -865,13 +798,18 @@ function TerminalView(props: TerminalPaneProps) {
       }),
     );
     subs.push(
-      term.parser.registerOscHandler(52, (data) => {
-        if (latest.current.settings?.clipboardWrite !== false && navigator.clipboard?.writeText) {
-          const text = oscClipboard(data);
-          if (text !== undefined) doAsync(navigator.clipboard.writeText(text));
-        }
-        return true;
-      }),
+      watchClipboard(
+        term,
+        () =>
+          !writingBackground &&
+          clipboardFocused() &&
+          el.clientWidth > 0 &&
+          el.clientHeight > 0 &&
+          latest.current.settings?.clipboardWrite !== false,
+        (text) => {
+          if (navigator.clipboard?.writeText) doAsync(navigator.clipboard.writeText(text));
+        },
+      ),
     );
     subs.push(
       term.registerLinkProvider({
@@ -1018,8 +956,7 @@ function TerminalView(props: TerminalPaneProps) {
     let inertiaFrame = 0;
     let ptyFlushFrame = 0;
     let ptyScrollTimer: ReturnType<typeof setTimeout> | undefined;
-    let lastPointerCol = 1;
-    let lastPointerRow = 1;
+    let pointer = { col: 0, row: 0, x: 0, y: 0 };
     let localInertiaAccumPx = 0;
 
     const isLocalScrollback = () =>
@@ -1028,21 +965,7 @@ function TerminalView(props: TerminalPaneProps) {
     const rowHeightPx = () => Math.max(12, el.clientHeight / Math.max(1, term.rows));
     const scrollSpeedSetting = () => finite(latest.current.settings?.scrollSpeed, 1, 0.1, 5);
     const updatePointerCell = (clientX: number, clientY: number) => {
-      const rect = el.getBoundingClientRect();
-      lastPointerCol = Math.max(
-        1,
-        Math.min(
-          term.cols,
-          Math.floor(((clientX - rect.left) / Math.max(1, rect.width)) * term.cols) + 1,
-        ),
-      );
-      lastPointerRow = Math.max(
-        1,
-        Math.min(
-          term.rows,
-          Math.floor(((clientY - rect.top) / Math.max(1, rect.height)) * term.rows) + 1,
-        ),
-      );
+      pointer = pointerPosition(term, screen, clientX, clientY);
     };
     const stopInertia = () => {
       if (inertiaFrame) {
@@ -1072,17 +995,7 @@ function TerminalView(props: TerminalPaneProps) {
       const dir = lines < 0 ? "up" : "down";
       const mouseMode = term.modes.mouseTrackingMode;
       if (mouseMode !== "none") {
-        if (mouseMode === "x10") return;
-        const encoding = (
-          term as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } }
-        )._core?.coreMouseService?.activeEncoding;
-        const seq = encodeMouseWheel(
-          dir,
-          lastPointerCol,
-          lastPointerRow,
-          encoding === "DEFAULT",
-        ).repeat(steps);
-        input(enc.encode(seq));
+        reportWheel(term, lines, pointer);
       } else if (term.buffer.active.type === "alternate") {
         const seq = sendKey(dir, term.modes.applicationCursorKeysMode).repeat(steps);
         input(enc.encode(seq));
@@ -1373,7 +1286,11 @@ function TerminalView(props: TerminalPaneProps) {
           }
           schedulePtyFlush();
         }
-        return coalescer.push(bytes, latest.current.visible === false || document.hidden);
+        return coalescer.push(
+          bytes,
+          latest.current.visible === false || document.hidden,
+          !clipboardFocused() || latest.current.settings?.clipboardWrite === false,
+        );
       },
       ready() {
         setPhase("ready");
@@ -1403,6 +1320,7 @@ function TerminalView(props: TerminalPaneProps) {
     });
     return () => {
       dom.abort();
+      mountedTerminals.delete(el);
       unsubTheme?.();
       unsubTheme = undefined;
       resizeObserver.disconnect();
@@ -1437,6 +1355,7 @@ function TerminalView(props: TerminalPaneProps) {
     if (!r) return;
     if (becameVisible) {
       r.measure();
+      r.syncColors();
       const flushed = r.flushHidden();
       r.restoreScroll();
       if (flushed) {
@@ -1493,6 +1412,7 @@ function TerminalView(props: TerminalPaneProps) {
       geometryChanged = true;
     }
     if (geometryChanged) r.measure(true);
+    r.syncColors();
   }, [settingsKey, attempt]);
   React.useEffect(() => {
     const r = ref.current;

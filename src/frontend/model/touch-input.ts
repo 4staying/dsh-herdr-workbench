@@ -319,14 +319,6 @@ export function snapMobileFabPos(
   return { edge, yRatio };
 }
 
-/** Encode an SGR 1006 mouse wheel event for mouse-tracking TUIs (tmux, vim, Claude Code, etc.). */
-export function sgrMouseWheel(direction: "up" | "down", col: number, row: number): string {
-  const button = direction === "up" ? 64 : 65;
-  const cx = Math.max(1, Math.round(col));
-  const cy = Math.max(1, Math.round(row));
-  return `\x1b[<${button};${cx};${cy}M`;
-}
-
 /** Accumulate vertical touch drag pixels into discrete terminal scroll lines. */
 export function consumeTouchScrollPixels(
   accumulatedPx: number,

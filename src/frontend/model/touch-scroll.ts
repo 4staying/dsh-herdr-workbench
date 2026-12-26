@@ -1,4 +1,4 @@
-import { consumeTouchScrollPixels, sgrMouseWheel } from "./touch-input.ts";
+import { consumeTouchScrollPixels } from "./touch-input.ts";
 
 export type InertiaMode = "local" | "pty";
 export type PtyWheelTarget = "mouse" | "keys";
@@ -86,22 +86,6 @@ export function normalizeWheelDeltaY(
   if (ev.deltaMode === 1) return ev.deltaY * rowH;
   if (ev.deltaMode === 2) return ev.deltaY * rowH * Math.max(1, rows);
   return ev.deltaY;
-}
-
-/** Encode a mouse wheel tick in SGR 1006 (default) or legacy VT200 format. */
-export function encodeMouseWheel(
-  direction: "up" | "down",
-  col: number,
-  row: number,
-  legacyVt200 = false,
-): string {
-  const cx = Math.max(1, Math.round(col));
-  const cy = Math.max(1, Math.round(row));
-  if (legacyVt200 && cx <= 223 && cy <= 223) {
-    const cb = (direction === "up" ? 64 : 65) + 32;
-    return `\x1b[M${String.fromCharCode(cb, cx + 32, cy + 32)}`;
-  }
-  return sgrMouseWheel(direction, cx, cy);
 }
 
 /**

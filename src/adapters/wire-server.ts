@@ -1,5 +1,6 @@
 import {
   methodSchemas,
+  ProtocolError,
   type AttachRequest,
   type BackendTerminalSession,
   type CallContext,
@@ -36,7 +37,16 @@ export async function* bridgeAttachSession(
         if (x.kind === "resize") session.resize(x.cols, x.rows);
         else if (x.kind === "focus") session.focus(x.active);
         else if (x.kind === "facts") session.facts(x.display);
-        else session.input(decodeBase64(x.data), x.automatic);
+        else {
+          try {
+            session.input(decodeBase64(x.data), x.automatic);
+          } catch (error) {
+            // The peer already closed. Reject further keystrokes but let the
+            // independent downlink deliver its final bytes and close reason.
+            if (error instanceof ProtocolError && error.kind === "terminal_detached") break;
+            throw error;
+          }
+        }
       }
     } catch (e) {
       uploadError = e;

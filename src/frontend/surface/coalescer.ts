@@ -19,12 +19,13 @@ export interface WriteCoalescerOptions {
 }
 
 export class HiddenWriteCoalescer {
-  private readonly deliver: (bytes: Uint8Array) => Promise<void>;
+  private readonly deliver: (bytes: Uint8Array, background: boolean) => Promise<void>;
   private readonly delayMs: number;
   private readonly maxBufferedBytes: number;
   private readonly pipelineForeground: boolean;
   private chunks: Uint8Array[] = [];
   private bufferedBytes = 0;
+  private bufferedBackground = false;
   private inFlightBytes = 0;
   private drainForeground = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,7 +33,10 @@ export class HiddenWriteCoalescer {
   private active = 0;
   private disposed = false;
 
-  constructor(deliver: (bytes: Uint8Array) => Promise<void>, options: WriteCoalescerOptions = {}) {
+  constructor(
+    deliver: (bytes: Uint8Array, background: boolean) => Promise<void>,
+    options: WriteCoalescerOptions = {},
+  ) {
     this.deliver = deliver;
     this.delayMs = Math.max(16, options.delayMs ?? 180);
     this.maxBufferedBytes = Math.max(4096, options.maxBufferedBytes ?? 256 * 1024);
@@ -48,11 +52,13 @@ export class HiddenWriteCoalescer {
   }
 
   private enqueue(bytes: Uint8Array): Promise<void> {
+    const background = this.bufferedBackground;
+    this.bufferedBackground = false;
     this.active++;
     this.inFlightBytes += bytes.byteLength;
     const run = this.chain.then(async () => {
       try {
-        if (!this.disposed) await this.deliver(bytes);
+        if (!this.disposed) await this.deliver(bytes, background);
       } finally {
         this.active--;
         this.inFlightBytes = Math.max(0, this.inFlightBytes - bytes.byteLength);
@@ -73,8 +79,15 @@ export class HiddenWriteCoalescer {
     return run;
   }
 
-  push(bytes: Uint8Array, hidden: boolean): Promise<void> {
+  push(bytes: Uint8Array, hidden: boolean, background = hidden): Promise<void> {
     if (this.disposed || !bytes.byteLength) return Promise.resolve();
+    // Only pack adjacent chunks with the same clipboard permissions. Preserve
+    // the FIFO boundary so a new focused write cannot inherit a stale denial
+    // and a delayed background write cannot acquire foreground privileges.
+    const blocked = hidden || background;
+    if (this.chunks.length && this.bufferedBackground !== blocked)
+      void this.flush().catch(() => {});
+    this.bufferedBackground = blocked;
     if (!hidden) {
       if (this.pipelineForeground) {
         if (this.timer !== undefined) {
@@ -108,7 +121,7 @@ export class HiddenWriteCoalescer {
 
     this.chunks.push(bytes);
     this.bufferedBytes += bytes.byteLength;
-    if (this.bufferedBytes >= this.maxBufferedBytes) {
+    if (this.inFlightBytes + this.bufferedBytes >= this.maxBufferedBytes) {
       return this.flush();
     }
     if (this.timer === undefined) {

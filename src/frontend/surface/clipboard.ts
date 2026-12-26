@@ -1,6 +1,50 @@
-import type { Terminal } from "@xterm/xterm";
+import type { IDisposable, Terminal } from "@xterm/xterm";
 import type { SurfacePaste } from "./contracts";
 import { quotePaths } from "./terminal-tools.ts";
+
+/** OSC 52 may span writes with different focus permissions. The public
+ * handler only sees the completed string. Observe xterm 6's incremental
+ * callbacks as well so a background payload cannot be authorized by a
+ * foreground terminator. xterm still owns the payload, limits and decoding. */
+export function watchClipboard(
+  term: Terminal,
+  allowed: () => boolean,
+  copy: (text: string) => void,
+) {
+  type Parser = {
+    registerOscHandler(
+      id: number,
+      handler: { start(): void; put(): void; end(): boolean },
+    ): IDisposable;
+  };
+  const parser = (term as unknown as { _core?: { _inputHandler?: { _parser?: Parser } } })._core
+    ?._inputHandler?._parser;
+  let blocked = false;
+  const guard = parser?.registerOscHandler?.(52, {
+    start() {
+      blocked = !allowed();
+    },
+    put() {
+      blocked ||= !allowed();
+    },
+    end() {
+      return false;
+    },
+  });
+  const payload = term.parser.registerOscHandler(52, (data) => {
+    if (!blocked && allowed()) {
+      const text = oscClipboard(data);
+      if (text !== undefined) copy(text);
+    }
+    return true;
+  });
+  return {
+    dispose() {
+      payload.dispose();
+      guard?.dispose();
+    },
+  };
+}
 
 /** Clipboard reads occur only in response to an explicit click, paste or key.
  * OSC 52 from a terminal process can write (if enabled) but NEVER read. */
