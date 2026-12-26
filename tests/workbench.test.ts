@@ -705,3 +705,24 @@ test("document updates with zero remote machines refresh docs without re-listing
   assert.equal(machineCalls, 1);
   assert.equal(docCalls, 2);
 });
+
+test("launch samples current viewer geometry and never accepts display fields from action arguments", async () => {
+  const { w, boot, calls } = harness();
+  await boot();
+  const display = {
+    bg: "#eceae3",
+    fg: "#1f2328",
+    cursor: "#3664c2",
+    cell: [11, 21] as [number, number],
+  };
+  const size = { cols: 111, rows: 42 };
+  w.launchView = (kind) => ({ display, ...(kind === "tab" ? { size } : {}) });
+  await w.launch("tab", { display: { bg: "wrong" }, size: { cols: 0, rows: 0 } });
+  display.cell = [12, 22];
+  await w.launch("right", {});
+  const runs = calls.filter((c) => c.method === "run").map((c) => c.r);
+  assert.deepEqual(runs[0].display.cell, [11, 21]);
+  assert.deepEqual(runs[0].size, size);
+  assert.deepEqual(runs[1].display, display);
+  assert.ok(!("size" in runs[1]));
+});

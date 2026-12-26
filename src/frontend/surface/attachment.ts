@@ -9,6 +9,7 @@ export class Attachment {
   private ended = false;
   private size: { cols: number; rows: number };
   private active = false;
+  private reported?: SurfaceDisplay;
   private display: () => SurfaceDisplay | undefined;
   constructor(cols: number, rows: number, display?: () => SurfaceDisplay | undefined) {
     this.size = { cols, rows };
@@ -40,10 +41,11 @@ export class Attachment {
       sink.end(e);
     };
     try {
+      this.reported = this.display();
       const ch = await attach(address, {
         ...start,
         signal: this.signal,
-        display: this.display(),
+        display: this.reported,
         onData: (bytes) => {
           if (this.ended || this.signal.aborted) return;
           if (this.ready) return sink.data(bytes);
@@ -58,6 +60,8 @@ export class Attachment {
         return;
       }
       this.channel = ch;
+      // Geometry and the effective palette may have changed during the handshake.
+      this.facts();
       for (const bytes of pending) sink.data(bytes);
       pending.length = 0;
       if (start.cols !== this.size.cols || start.rows !== this.size.rows)
@@ -80,9 +84,21 @@ export class Attachment {
   }
   /** Report the viewer's current pixel cell and colours; no bytes, no process state. */
   facts() {
-    if (!this.ready) return;
+    if (!this.ready || !this.channel?.facts) return;
     const display = this.display();
-    if (display) this.channel!.facts?.(display);
+    if (!display) return;
+    const prev = this.reported;
+    if (
+      prev &&
+      prev.fg === display.fg &&
+      prev.bg === display.bg &&
+      prev.cursor === display.cursor &&
+      prev.cell[0] === display.cell[0] &&
+      prev.cell[1] === display.cell[1]
+    )
+      return;
+    this.channel.facts(display);
+    this.reported = display;
   }
   focus(active: boolean) {
     if (this.active === active) return;

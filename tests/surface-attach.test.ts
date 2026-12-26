@@ -155,3 +155,56 @@ test("terminal render acknowledgement can backpressure the stream consumer", asy
   await frame;
   view.dispose();
 });
+
+test("attach rechecks display before any deferred resize, deduplicates and recovers from hidden geometry", async () => {
+  const facts = {
+    bg: "#181b21",
+    fg: "#ffffff",
+    cursor: "#cccccc",
+    cell: [8, 16] as [number, number],
+  };
+  let hidden = false;
+  const view = new Attachment(80, 24, () =>
+    hidden ? undefined : { ...facts, cell: [...facts.cell] },
+  );
+  const order: string[] = [];
+  await view.open(
+    "t1",
+    async (_, opts) => {
+      assert.equal(opts.display?.bg, "#181b21");
+      facts.bg = "#eceae3";
+      view.facts();
+      view.resize(70, 20);
+      return {
+        input() {},
+        resize() {
+          order.push("resize");
+        },
+        facts(d) {
+          order.push(d.bg);
+        },
+        detach() {},
+      };
+    },
+    {
+      data() {},
+      ready() {
+        order.push("ready");
+      },
+      end() {
+        order.push("lost");
+      },
+    },
+  );
+  view.facts();
+  assert.deepEqual(order, ["#eceae3", "resize", "ready"]);
+  hidden = true;
+  facts.cell[1] = 20;
+  view.facts();
+  hidden = false;
+  view.facts();
+  view.facts();
+  view.dispose();
+  view.facts();
+  assert.deepEqual(order, ["#eceae3", "resize", "ready", "#eceae3"]);
+});

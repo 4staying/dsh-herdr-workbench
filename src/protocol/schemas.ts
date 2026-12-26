@@ -115,6 +115,8 @@ export const methodSchemas = {
   docSet: obj({ machine: machineSchema, version: integer, value: losslessJsonObjectSchema }),
   run: obj({
     machine: machineSchema,
+    display: displaySchema.optional(),
+    size: obj({ cols: dimension, rows: dimension }).optional(),
     follow: boolean().optional(),
     cwd: str.optional(),
     argv: array(str).min(1).max(256).optional(),

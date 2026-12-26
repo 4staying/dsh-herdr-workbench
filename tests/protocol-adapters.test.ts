@@ -27,7 +27,8 @@ import {
 import { TYPERT, TYPERT_REMOTE, descriptors } from "../src/dsh/typert.ts";
 import { Workspace } from "../src/frontend/model/workspace.ts";
 import { newTab, terminalPane } from "../src/frontend/layout/document.ts";
-import { fixture, chunk } from "./host-fixture.ts";
+import { Attachment } from "../src/frontend/surface/attachment.ts";
+import { fixture, chunk, response, tick } from "./host-fixture.ts";
 
 test("language-agnostic protocol spec covers every method, mode, uplink, and error code", () => {
   const spec = exportProtocolSpec();
@@ -227,14 +228,7 @@ test("DirectBackendTransport connects Workspace & binary attach/paste directly t
   await loop;
 });
 
-test("WireBackendAdapter + WireClientTransport round-trip JSON+base64 streams and >16KiB chunked input", async () => {
-  const { host, peers } = fixture((r, p) => {
-    if (r.method === "terminal.attach") {
-      p.reply(r.id, { channel: 11, terminal: { address: "t1" } });
-    }
-  });
-  const backend = new HerdrBackend({ host });
-  onTestFinished(() => backend.dispose());
+function wireFixtureClient(backend: HerdrBackend) {
   const server = new WireBackendAdapter(backend);
   const peerCtx: CallContext = { peerId: "wire-peer" };
 
@@ -282,7 +276,62 @@ test("WireBackendAdapter + WireClientTransport round-trip JSON+base64 streams an
     },
   };
 
-  const client = createWorkbenchClient(new WireClientTransport(endpoints));
+  return createWorkbenchClient(new WireClientTransport(endpoints));
+}
+
+test.each(["direct", "wire"])(
+  "%s viewer drains an immediate exit before detach",
+  async (transport) => {
+    const { host, peers } = fixture((r, p) => {
+      assert.equal(r.method, "terminal.attach");
+      p.stdout.write(
+        Buffer.concat([
+          response(r.id, { channel: 11, terminal: { address: "t1" } }),
+          chunk(11, 0, Buffer.alloc(65_000)),
+          chunk(11, 0, Buffer.alloc(1_200)),
+          chunk(11, 2, JSON.stringify({ reason: "exited", exit_code: 19 })),
+        ]),
+      );
+    });
+    const backend = new HerdrBackend({ host });
+    const client =
+      transport === "direct" ? createDirectClient(backend) : wireFixtureClient(backend);
+    const viewer = new Attachment(80, 24);
+    onTestFinished(() => {
+      viewer.dispose();
+      backend.dispose();
+    });
+    let received = 0;
+    const ends: { kind: string; code?: number; received: number }[] = [];
+    await viewer.open("t1", client.attach, {
+      data(bytes) {
+        received += bytes.length;
+      },
+      ready() {
+        // Replies to historical VT queries may race the final downlink too.
+        viewer.input(Uint8Array.of(1), true);
+        viewer.resize(90, 26);
+      },
+      end(e) {
+        ends.push({ kind: e.kind, code: e.code, received });
+      },
+    });
+    await tick();
+    assert.deepEqual(ends, [{ kind: "exited", code: 19, received: 66_200 }]);
+    assert.equal(viewer.input(Uint8Array.of(1)), false);
+    assert.equal(peers[0]!.frames.filter((f) => f.id === 11).length, 0);
+  },
+);
+
+test("WireBackendAdapter + WireClientTransport round-trip JSON+base64 streams and >16KiB chunked input", async () => {
+  const { host, peers } = fixture((r, p) => {
+    if (r.method === "terminal.attach") {
+      p.reply(r.id, { channel: 11, terminal: { address: "t1" } });
+    }
+  });
+  const backend = new HerdrBackend({ host });
+  onTestFinished(() => backend.dispose());
+  const client = wireFixtureClient(backend);
   const hello = await client.call("hello", {});
   assert.equal(hello.generation, 1);
 
@@ -326,4 +375,63 @@ test("WireBackendAdapter + WireClientTransport round-trip JSON+base64 streams an
     wirePeer.frames.filter((f) => f.id === 11 && f.k === 0).length >= 3,
     "40 KiB input must be split into <=16 KiB wire chunks",
   );
+});
+
+test("launch display and dimensions reach hc and invalid geometry fails before RPC", async () => {
+  const { host, peers } = fixture((r, p) => p.reply(r.id, { address: "t1" }));
+  const backend = new HerdrBackend({ host });
+  onTestFinished(() => backend.dispose());
+  const ctx = { peerId: "geometry" };
+  const display = {
+    fg: "#112233",
+    bg: "#eceae3",
+    cursor: "#010203",
+    cell: [9, 17] as [number, number],
+  };
+  const size = { cols: 100, rows: 20 };
+  const req = { machine: "", space: "s1", tab: "tab1", display, size };
+  await backend.call("run", req, ctx);
+  const peer = peers[0]!;
+  assert.deepEqual(peer.requests[0]!.params.display, display);
+  assert.deepEqual(peer.requests[0]!.params.size, size);
+  for (const invalid of [
+    { size: { ...size, cols: 0 } },
+    { display: { ...display, cell: [1, 9999] as [number, number] } },
+  ])
+    await assert.rejects(backend.call("run", { ...req, ...invalid }, ctx));
+  assert.equal(peer.requests.length, 1);
+});
+
+test("a late keystroke from a remote viewer cannot cancel already queued output", async () => {
+  const { host, peers } = fixture((r, p) =>
+    p.stdout.write(
+      Buffer.concat([
+        response(r.id, { channel: 11, terminal: { address: "t1" } }),
+        chunk(11, 0, Buffer.alloc(1)),
+        chunk(11, 2, JSON.stringify({ reason: "exited", exit_code: 19 })),
+      ]),
+    ),
+  );
+  const backend = new HerdrBackend({ host });
+  onTestFinished(() => backend.dispose());
+  const server = new WireBackendAdapter(backend);
+  const uplink: AsyncIterable<WireUplinkItem> = {
+    async *[Symbol.asyncIterator]() {
+      await tick();
+      yield { kind: "input", automatic: false, data: "AQ==" };
+    },
+  };
+  const stream = server.attach(
+    { terminal: "t1", cols: 80, rows: 24 },
+    uplink,
+    new AbortController().signal,
+    { peerId: "slow" },
+  );
+  assert.equal((await stream.next()).value.kind, "ready");
+  await tick();
+  await tick();
+  const kinds: string[] = [];
+  for await (const item of stream) kinds.push(item.kind);
+  assert.deepEqual(kinds, ["data", "closed"]);
+  assert.equal(peers[0]!.frames.filter((f) => f.id === 11).length, 0);
 });
