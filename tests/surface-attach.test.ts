@@ -105,6 +105,32 @@ test("unmount before ready detaches the late channel, does not announce lost/exi
   assert.deepEqual(f.ends, []);
   assert.deepEqual(f.text, []);
 });
+test("a returning viewer reclaims the current grid even if its own dimensions did not change", async () => {
+  const f = fixture();
+  f.complete();
+  await f.opened;
+  f.view.reclaimSize();
+  assert.deepEqual(f.sizes, []);
+  f.view.focus(true);
+  f.view.focus(true);
+  f.view.resize(80, 24);
+  assert.deepEqual(f.sizes, [[80, 24]]);
+  f.view.resize(129, 35);
+  f.view.focus(false);
+  f.view.reclaimSize();
+  f.view.focus(true);
+  f.view.reclaimSize();
+  f.view.dispose();
+  f.view.reclaimSize();
+  assert.deepEqual(f.sizes, [
+    [80, 24],
+    [129, 35],
+    [129, 35],
+    [129, 35],
+  ]);
+  assert.deepEqual(f.focus, [false, true, false, true]);
+  assert.equal(f.detached, 1);
+});
 test("closed and lost are distinct, no input after loss, no duplicate detach", async () => {
   for (const kind of ["lost", "exited"] as const) {
     const f = fixture();

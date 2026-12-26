@@ -108,7 +108,14 @@ export class Attachment {
   focus(active: boolean) {
     if (this.active === active) return;
     this.active = active;
-    if (this.ready) this.channel!.focus?.(active);
+    if (this.ready) {
+      if (active) this.reclaimSize();
+      this.channel!.focus?.(active);
+    }
+  }
+  /** A second viewer can resize the shared PTY without changing our DOM. */
+  reclaimSize() {
+    if (this.ready && this.active) this.channel!.resize(this.size.cols, this.size.rows);
   }
   dispose() {
     this.ended = true;
