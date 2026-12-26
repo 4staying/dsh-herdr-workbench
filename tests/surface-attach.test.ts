@@ -164,15 +164,15 @@ test("attach rechecks display before any deferred resize, deduplicates and recov
     cell: [8, 16] as [number, number],
   };
   let hidden = false;
-  const view = new Attachment(80, 24, () =>
-    hidden ? undefined : { ...facts, cell: [...facts.cell] },
-  );
+  // A viewer may reuse its measurement object and update the cell in place.
+  const view = new Attachment(80, 24, () => (hidden ? undefined : facts));
   const order: string[] = [];
   await view.open(
     "t1",
     async (_, opts) => {
       assert.equal(opts.display?.bg, "#181b21");
       facts.bg = "#eceae3";
+      assert.equal(opts.display?.bg, "#181b21");
       view.facts();
       view.resize(70, 20);
       return {

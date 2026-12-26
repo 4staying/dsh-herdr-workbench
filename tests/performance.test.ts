@@ -238,7 +238,7 @@ test("HiddenWriteCoalescer batches hidden bursts, preserves FIFO order, flushes 
   // Transition from hidden to visible preserves strict FIFO order across buffered + new bytes.
   await coalescer.push(Buffer.from("first-"), true);
   await coalescer.push(Buffer.from("second"), false);
-  assert.equal(delivered.at(-1), "first-second");
+  assert.deepEqual(delivered.slice(-2), ["first-", "second"]);
 
   coalescer.dispose();
 });
@@ -615,7 +615,7 @@ test("link suffix trimming retains balanced brackets and scans long wrapped punc
   assert.ok(performance.now() - start < 1000);
 });
 
-test("draining queued background or unfocused bytes does not promote their clipboard privileges", async () => {
+test("a focus change neither promotes queued data nor blocks the next focused clipboard write", async () => {
   for (const pipelineForeground of [true, false]) {
     const flags: boolean[] = [];
     const queue = new HiddenWriteCoalescer(
@@ -631,7 +631,37 @@ test("draining queued background or unfocused bytes does not promote their clipb
     await queue.flush();
     await queue.push(Uint8Array.of(4), false);
     await queue.flush();
-    assert.deepEqual(flags, [true, true, false]);
+    assert.deepEqual(flags, [true, false, true, false]);
     queue.dispose();
   }
+});
+
+test("buffered focus changes preserve FIFO and batching behind a slow render", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const delivered: Array<[number[], boolean]> = [];
+  const queue = new HiddenWriteCoalescer(
+    async (bytes, blocked) => {
+      delivered.push([[...bytes], blocked]);
+      await pending;
+    },
+    { pipelineForeground: true },
+  );
+  await queue.push(Uint8Array.of(1), false);
+  await queue.push(Uint8Array.of(2), true);
+  await queue.push(Uint8Array.of(3), false, true);
+  await queue.push(Uint8Array.of(4), false);
+  await queue.push(Uint8Array.of(5), false);
+  await queue.push(Uint8Array.of(6), false, true);
+  release();
+  await queue.flush();
+  assert.deepEqual(delivered, [
+    [[1], false],
+    [[2, 3], true],
+    [[4, 5], false],
+    [[6], true],
+  ]);
+  queue.dispose();
 });

@@ -52,8 +52,6 @@ export class HiddenWriteCoalescer {
   }
 
   private enqueue(bytes: Uint8Array): Promise<void> {
-    // Remember whether any part of this batch arrived in the background.
-    // Flushing after a focus change must not grant new clipboard access.
     const background = this.bufferedBackground;
     this.bufferedBackground = false;
     this.active++;
@@ -83,7 +81,13 @@ export class HiddenWriteCoalescer {
 
   push(bytes: Uint8Array, hidden: boolean, background = hidden): Promise<void> {
     if (this.disposed || !bytes.byteLength) return Promise.resolve();
-    this.bufferedBackground ||= background;
+    // Only pack adjacent chunks with the same clipboard permissions. Preserve
+    // the FIFO boundary so a new focused write cannot inherit a stale denial
+    // and a delayed background write cannot acquire foreground privileges.
+    const blocked = hidden || background;
+    if (this.chunks.length && this.bufferedBackground !== blocked)
+      void this.flush().catch(() => {});
+    this.bufferedBackground = blocked;
     if (!hidden) {
       if (this.pipelineForeground) {
         if (this.timer !== undefined) {
@@ -117,7 +121,7 @@ export class HiddenWriteCoalescer {
 
     this.chunks.push(bytes);
     this.bufferedBytes += bytes.byteLength;
-    if (this.bufferedBytes >= this.maxBufferedBytes) {
+    if (this.inFlightBytes + this.bufferedBytes >= this.maxBufferedBytes) {
       return this.flush();
     }
     if (this.timer === undefined) {

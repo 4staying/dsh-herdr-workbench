@@ -38,7 +38,9 @@ test("optional light fills preserve dark shade order and exclude graph cells and
   for (let v = 12; v < 100; v++) assert.ok(tint(v * 0x010101) < tint((v + 1) * 0x010101));
   for (const rgb of [0x000000, 0x040405, 0x004400, 0x800080, 0xff0011, 0xffffff])
     assert.equal(tint(rgb), rgb);
-  for (const c of [0x2501, 0x2580, 0x259f, 0x2801, 0xe0b0, 0x10eeee])
+  for (const c of [0x4e00, 0x20000, 0x2f8fe, 0x31350])
+    assert.equal(tint(0x323232, c), tint(0x323232));
+  for (const c of [0x2501, 0x2580, 0x259f, 0x2801, 0xe0b0, 0x1f4bb, 0x1fb00, 0xf0001, 0x10eeee])
     assert.equal(tint(0x323232, c), 0x323232);
 });
 

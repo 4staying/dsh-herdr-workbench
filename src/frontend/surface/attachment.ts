@@ -13,7 +13,12 @@ export class Attachment {
   private display: () => SurfaceDisplay | undefined;
   constructor(cols: number, rows: number, display?: () => SurfaceDisplay | undefined) {
     this.size = { cols, rows };
-    this.display = display ?? (() => undefined);
+    // The measurement callback may reuse both the object and its cell tuple.
+    // Keep the last value sent to the peer stable across subsequent readings.
+    this.display = () => {
+      const value = display?.();
+      return value && { ...value, cell: [...value.cell] };
+    };
   }
   get ready() {
     return !!this.channel && !this.ended && !this.signal.aborted;

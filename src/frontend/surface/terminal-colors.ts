@@ -176,7 +176,8 @@ export function softenFill(bg: number, surface: number, code: number) {
     (code >= 0x2500 && code <= 0x259f) ||
     (code >= 0x2800 && code <= 0x28ff) ||
     (code >= 0xe000 && code <= 0xf8ff) ||
-    code >= 0x1f000
+    (code >= 0x1f000 && code <= 0x1ffff) ||
+    code >= 0xf0000
   )
     return bg;
   const r = bg >> 16,
