@@ -422,6 +422,7 @@ function TerminalView(props: TerminalPaneProps) {
         return;
       }
       fit.fit();
+      session.endFit();
     }
     function resizeAfterWrites() {
       resizeTimer = undefined;
@@ -451,6 +452,7 @@ function TerminalView(props: TerminalPaneProps) {
       }
       // Debounce the local fit and the remote resize together. Delaying just
       // the latter lets a shell and xterm wrap the same line differently.
+      session.beginFit();
       if (resizeTimer !== undefined) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(resizeAfterWrites, 60);
     }
@@ -739,12 +741,15 @@ function TerminalView(props: TerminalPaneProps) {
           })
         : undefined;
     io?.observe(el);
-    window.addEventListener("focus", scheduleView, opts);
+    window.addEventListener("focus", scheduleMeasure, opts);
     window.addEventListener("blur", scheduleView, opts);
     document.addEventListener(
       "visibilitychange",
       () => {
-        if (!document.hidden) scheduleMeasure();
+        if (!document.hidden) {
+          measure();
+          session.facts();
+        }
         if (!document.hidden && latest.current.visible !== false && coalescer.hasPending) {
           void coalescer.flush();
         }
@@ -1314,7 +1319,7 @@ function TerminalView(props: TerminalPaneProps) {
         );
       },
       ready() {
-        scheduleMeasure();
+        measure();
         setPhase("ready");
         setEndDetail({});
         latest.current.onStatus?.(address, "ready");

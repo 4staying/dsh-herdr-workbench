@@ -1,4 +1,5 @@
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { TerminalPane, XTERM_CSS, initialTerminalView } from "@probe/surface/TerminalPane.tsx";
 import { Terminal } from "@xterm/xterm";
@@ -101,11 +102,11 @@ const data = async (bytes) => {
 // of rows. An extra wrap makes that relative cursor movement miss the prompt.
 async function gridProbe() {
   const arrows = [];
+  const sizes = [];
   let viewer,
     release,
     peerCols,
-    attached = false,
-    resizes = 0;
+    attached = false;
   const attach = async (_, o) => {
     viewer = o;
     peerCols = o.cols;
@@ -130,23 +131,25 @@ async function gridProbe() {
         }
       },
       detach() {},
-      resize(cols) {
-        resizes++;
+      resize(cols, rows) {
+        sizes.push([cols, rows]);
         peerCols = cols;
       },
     };
   };
   const show = (visible) => {
     host.style.display = visible ? "flex" : "none";
-    root.render(
-      <TerminalPane
-        key="grid"
-        address="grid"
-        attach={attach}
-        visible={visible}
-        focused={visible}
-        onStatus={(_, phase) => (attached = phase === "ready")}
-      />,
+    flushSync(() =>
+      root.render(
+        <TerminalPane
+          key="grid"
+          address="grid"
+          attach={attach}
+          visible={visible}
+          focused={visible}
+          onStatus={(_, phase) => (attached = phase === "ready")}
+        />,
+      ),
     );
   };
   const redraw = (width) =>
@@ -184,7 +187,7 @@ async function gridProbe() {
   release();
   await until(() => attached && vt.cols < wide && vt.cols === peerCols);
   await sleep(100);
-  result.grid = { deferred, measured, handshake: clean() };
+  result.grid = { deferred, measured, handshake: clean(), attachSizes: sizes.length };
   // xterm must not expose a narrower grid while the peer still uses the old one.
   let disagreed = false;
   const listener = vt.onResize(({ cols }) => {
@@ -196,12 +199,14 @@ async function gridProbe() {
   listener.dispose();
   show(false);
   await until(() => !host.clientWidth && document.activeElement !== vt.textarea);
+  sizes.length = 0;
   host.style.width = "920px";
   await viewer.onData(redraw(wide));
   show(true);
   await until(() => vt.cols < wide && peerCols === vt.cols);
   await sleep(100);
   result.grid.hidden = clean();
+  result.grid.restoreSizes = sizes.length;
   // Another attached client can change the PTY without resizing this DOM node.
   show(false);
   await until(() => document.activeElement !== vt.textarea);
@@ -218,14 +223,14 @@ async function gridProbe() {
       new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
     );
   result.grid.reclaim = peerCols === vt.cols;
-  const before = resizes;
+  const before = sizes.length;
   for (const w of [1080, 1180, 1300, 1400]) {
     host.style.width = w + "px";
     await sleep(24);
   }
   await until(() => vt.cols === wide && peerCols === wide);
   await sleep(100);
-  result.grid.coalesced = resizes - before === 1;
+  result.grid.coalesced = sizes.length - before === 1;
   await viewer.onData(new TextEncoder().encode("\x1b[2J\x1b[H" + "P".repeat(40) + "ZZ"));
   await until(clean);
   const key = (name, keyCode) => {

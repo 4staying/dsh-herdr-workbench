@@ -131,6 +131,31 @@ test("a returning viewer reclaims the current grid even if its own dimensions di
   assert.deepEqual(f.focus, [false, true, false, true]);
   assert.equal(f.detached, 1);
 });
+test("focus and clicks during a fit report only the final grid, including unchanged cells", async () => {
+  const f = fixture();
+  f.complete();
+  await f.opened;
+  f.view.beginFit();
+  f.view.focus(true);
+  f.view.reclaimSize();
+  assert.deepEqual(f.sizes, []);
+  f.view.resize(129, 35);
+  f.view.endFit();
+  assert.deepEqual(f.sizes, [[129, 35]]);
+  f.view.beginFit();
+  f.view.reclaimSize();
+  f.view.endFit();
+  assert.deepEqual(f.sizes, [
+    [129, 35],
+    [129, 35],
+  ]);
+  f.view.beginFit();
+  f.view.reclaimSize();
+  f.view.focus(false);
+  f.view.endFit();
+  assert.equal(f.sizes.length, 2);
+  f.view.dispose();
+});
 test("closed and lost are distinct, no input after loss, no duplicate detach", async () => {
   for (const kind of ["lost", "exited"] as const) {
     const f = fixture();
