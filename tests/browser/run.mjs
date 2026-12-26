@@ -113,10 +113,18 @@ try {
     "unfocusedClipboard",
     "delayedClipboard",
     "splitClipboard",
+    "modalClipboard",
     "disabledClipboard",
   ])
     assert.equal(r[key], 0, key);
   assert.equal(r.focusedClipboard, 1);
+  assert.deepEqual(r.closeAnswers, [null, null, ""]);
+  assert.equal(r.renameFocused, true);
+  assert.deepEqual(r.closeDialogs, [
+    [true, true],
+    [true, true],
+    [true, true],
+  ]);
   assert.ok(Math.max(...r.pairs) > 0 && Math.max(...r.pairs) < 35000);
   assert.ok(r.pairs.some((n, i) => i > 0 && n < r.pairs[i - 1]));
   assert.equal(r.afterTheme, 0);
@@ -126,7 +134,7 @@ try {
   assert.deepEqual(r.historyDark, r.dark[0]);
   assert.deepEqual(r.historyLight, r.light);
   console.log(
-    "Chrome passed. Verified launch, live colors, scrollback, graphics, input, clipboard and contrast cache.",
+    "Chrome passed. Verified launch, live colors, scrollback, graphics, input, dialogs, clipboard and contrast cache.",
   );
 } finally {
   clearTimeout(timer);

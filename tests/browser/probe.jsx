@@ -2,7 +2,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { TerminalPane, XTERM_CSS, initialTerminalView } from "@probe/surface/TerminalPane.tsx";
 import { Terminal } from "@xterm/xterm";
-import { Settings, defaults } from "@probe/ui/Panels.tsx";
+import { Settings, defaults, Prompt } from "@probe/ui/Panels.tsx";
 import css from "@probe/ui/workbench.css";
 import { hexOf, colorLuminance } from "@probe/surface/terminal-tools.ts";
 // Results contain CSS colors, counts, geometry and booleans only. All bytes are synthetic.
@@ -266,6 +266,44 @@ async function run() {
   result.splitClipboard = count;
   await ctrl("\x1b]52;c;QQ==\x07");
   result.focusedClipboard = count;
+  // Keep the terminal mounted and receiving data while an interactive close is pending.
+  const shell = document.createElement("div");
+  host.after(shell);
+  const prompt = createRoot(shell);
+  const answers = [];
+  const answer = (value) => {
+    answers.push(value);
+    prompt.render(null);
+  };
+  result.closeDialogs = [];
+  for (const action of ["cancel", "escape", "confirm"]) {
+    vt.focus();
+    await until(() => document.activeElement === vt.textarea);
+    prompt.render(<Prompt text="Close pane?" answer={answer} />);
+    await until(() => shell.querySelector("dialog[open]"));
+    await ctrl("\x1b]52;c;QQ==\x07");
+    const cancel = shell.querySelector(".hd-dialog-footer button[type=button]");
+    const safeFocus = document.activeElement === cancel;
+    if (action === "cancel") cancel.click();
+    if (action === "escape")
+      shell.querySelector("dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+    if (action === "confirm") shell.querySelector("button.hd-danger").click();
+    await until(() => !shell.querySelector("dialog"));
+    result.closeDialogs.push([safeFocus, document.activeElement === vt.textarea]);
+  }
+  result.closeAnswers = answers;
+  result.modalClipboard = count - result.focusedClipboard;
+  prompt.render(<Prompt text="Rename" initial="test" answer={() => prompt.render(null)} />);
+  await until(() => shell.querySelector("dialog[open]"));
+  const input = shell.querySelector("input");
+  result.renameFocused =
+    document.activeElement === input &&
+    input.selectionStart === 0 &&
+    input.selectionEnd === input.value.length;
+  shell.querySelector(".hd-dialog-footer button[type=button]").click();
+  await until(() => !shell.querySelector("dialog"));
+  prompt.unmount();
+  shell.remove();
   await render("paper-light", 1, true, { clipboardWrite: false }, true);
   await ctrl("\x1b]52;c;QQ==\x07");
   result.disabledClipboard = count - result.focusedClipboard;
