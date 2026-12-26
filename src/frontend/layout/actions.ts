@@ -1,4 +1,5 @@
 import {
+  allTabs,
   children,
   cloneDocument,
   decodeDocument,
@@ -94,14 +95,19 @@ function stable(v: unknown): string {
       : item,
   );
 }
-function allTerminals(tabs: LayoutTab[]) {
-  return [
-    ...new Set(
-      tabs
-        .flatMap((t) => panes(t.root))
-        .flatMap((n) => (typeof n.content?.terminal === "string" ? [n.content.terminal] : [])),
-    ),
-  ];
+// Only terminate a terminal when this close removes its last placement.
+// Include this decision in the confirmation snapshot so a concurrent edit
+// elsewhere cannot silently add targets during a version retry.
+function endingTerminals(doc: LayoutDocument, removed: LayoutNode[]) {
+  const closing = new Set(removed);
+  const targets = new Set(
+    removed.flatMap((p) => (p.content?.terminal ? [p.content.terminal] : [])),
+  );
+  for (const tab of allTabs(doc))
+    for (const pane of panes(tab.root)) {
+      if (!closing.has(pane) && pane.content?.terminal) targets.delete(pane.content.terminal);
+    }
+  return [...targets];
 }
 // A future pane or a floating terminal cannot be safely counted for a close
 // confirmation. Keep/rename/reorder around it are still lossless operations.
@@ -135,7 +141,7 @@ export function closePreview(doc: LayoutDocument, op: CloseOp): ClosePreview {
   let kind: "space" | "tab" | "pane",
     id: string,
     name: string,
-    terminals: string[],
+    removed: LayoutNode[],
     target: unknown,
     disabled = false;
   if (op.type === "space.close") {
@@ -143,7 +149,7 @@ export function closePreview(doc: LayoutDocument, op: CloseOp): ClosePreview {
     kind = "space";
     id = space.id;
     name = space.name || space.folder || space.id;
-    terminals = allTerminals(space.tabs);
+    removed = space.tabs.flatMap((t) => panes(t.root));
     target = space;
     requireThat(
       !space.tabs.some(unknownContents),
@@ -159,7 +165,7 @@ export function closePreview(doc: LayoutDocument, op: CloseOp): ClosePreview {
     kind = "tab";
     id = tab.id;
     name = tab.name || String(space.tabs.indexOf(tab) + 1);
-    terminals = allTerminals([tab]);
+    removed = panes(tab.root);
     target = tab;
   } else {
     const { tab, node } = paneById(doc, op.id);
@@ -173,15 +179,15 @@ export function closePreview(doc: LayoutDocument, op: CloseOp): ClosePreview {
     kind = "pane";
     id = node.id;
     name = node.title || node.content?.terminal || node.content?.mod || node.id;
-    terminals = node.content?.terminal ? [node.content.terminal] : [];
+    removed = [node];
     target = node;
   }
   return {
     kind,
     id,
     name,
-    terminals,
-    requiresConfirmation: kind === "space",
+    terminals: endingTerminals(doc, removed),
+    requiresConfirmation: true,
     disabled,
     token: stable(target),
   };
@@ -283,10 +289,7 @@ export function applyLayout(input: LayoutDocument, action: LayoutOp): Change {
           deepEqual(op.expected, preview),
           "Close targets changed; inspect and confirm again",
         );
-      requireThat(
-        !preview.requiresConfirmation || op.confirmed === true,
-        "Closing this space ends its terminals: confirmation required",
-      );
+      requireThat(op.confirmed === true, "Closing a pane, tab or space: confirmation required");
       if (preview.kind === "space") dropSpace(doc, spaceById(doc, preview.id));
       else if (preview.kind === "tab") {
         const { space, tab } = tabById(doc, preview.id);

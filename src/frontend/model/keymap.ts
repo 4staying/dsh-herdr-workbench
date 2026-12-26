@@ -4,8 +4,17 @@ import commands from "../../generated/commands.json" with { type: "json" };
 
 export type Binding = string | { command: string; args?: Record<string, unknown> };
 export type Keymap = Record<string, Record<string, Binding>>;
+// The workbench requires explicit confirmation for all three scripted closes.
+// The upstream manifest only declares that argument on space.close and tab.close.
+export const CLOSE_COMMANDS = new Set(["pane.close", "space.close", "tab.close"]);
 export const catalog: Record<string, { description: string; args: string[]; required: string[] }> =
-  commands;
+  {
+    ...commands,
+    "pane.close": {
+      ...commands["pane.close"],
+      args: [...new Set([...commands["pane.close"].args, "confirmed"])],
+    },
+  };
 export const defaultKeys = (macOS: boolean): Keymap => structuredClone(macOS ? mac : pc);
 export const escapeHatch = "ctrl-alt-shift-escape";
 const dict = (o: unknown): o is Record<string, unknown> =>

@@ -2,7 +2,7 @@
 // Never enumerate a machine or query a process on behalf of a script read.
 import type { Workspace } from "./workspace.ts";
 import { panes, qualify } from "../layout/document.ts";
-import { catalog } from "./keymap.ts";
+import { catalog, CLOSE_COMMANDS } from "./keymap.ts";
 import { statusOf } from "../surface/agents.ts";
 
 type View = Pick<
@@ -31,7 +31,10 @@ export interface ScriptScreen {
 export const scriptCommands = () =>
   Object.entries(catalog).map(([name, s]) => ({
     name,
-    args: s.args.map((k) => ({ name: k, required: s.required.includes(k) })),
+    args: s.args.map((k) => ({
+      name: k,
+      required: s.required.includes(k) || (k === "confirmed" && CLOSE_COMMANDS.has(name)),
+    })),
     about: s.description,
   }));
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

@@ -227,9 +227,15 @@ test("string payload stays literal; project/context aliases, typed object argume
   assert.throws(() => checkArgs("space.close", { space: "wrong" }));
   assert.throws(() => checkArgs("tab.select", { id: [] }));
 });
-test("commands returns every ordered {name,args:[{name,required}],about} directly from the reference", () => {
+test("script commands match the ordered reference except for mandatory close confirmation", () => {
   assert.equal(original.length, 79);
-  assert.deepEqual(scriptCommands(), original);
+  const expected = structuredClone(original);
+  for (const item of expected)
+    if (["tab.close", "space.close", "pane.close"].includes(item.name)) {
+      item.args = item.args.filter((a) => a.name !== "confirmed");
+      item.args.push({ name: "confirmed", required: true });
+    }
+  assert.deepEqual(scriptCommands(), expected);
 });
 test("world and status match the native object shapes: per-machine identities, terminal children, optional fields and viewed zoom", () => {
   const doc = decodeDocument({
