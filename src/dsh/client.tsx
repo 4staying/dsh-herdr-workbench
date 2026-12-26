@@ -8,21 +8,18 @@ import { TYPERT_REMOTE, ns } from "./typert.ts";
 const panel = "herdr-workbench";
 
 class Boundary extends React.Component<
-  { children: React.ReactNode; report: (e: unknown) => void; t: Translator },
+  { children: React.ReactNode; t: Translator },
   { error?: string }
 > {
   state: { error?: string } = {};
   static getDerivedStateFromError(e: unknown) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
-  componentDidCatch(e: unknown) {
-    this.props.report(e);
-  }
   render() {
     return this.state.error ? (
       <div role="alert" style={{ padding: 16 }}>
         {this.props.t("renderFailed", { error: this.state.error })}
-        <button onClick={() => this.setState({})}>{this.props.t("retry")}</button>
+        <button onClick={() => this.setState({ error: undefined })}>{this.props.t("retry")}</button>
       </div>
     ) : (
       this.props.children
@@ -30,53 +27,44 @@ class Boundary extends React.Component<
   }
 }
 
-export const inject = ["slots", "locale", "remote"];
+export const inject = ["remote"];
+
+function PanelIcon({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <rect x="2.5" y="4" width="19" height="16" rx="2" />
+      <path d="M15.5 4v16m0-8h6M6 9l3 3-3 3" />
+    </svg>
+  );
+}
+
+function Panel({ api, t }: { api: WorkbenchClient; t: Parameters<typeof createTranslator>[0] }) {
+  const translate = createTranslator(t);
+  return (
+    <Boundary t={translate}>
+      <Workbench api={api} host={DSH_HOST_ENV} t={translate} />
+    </Boundary>
+  );
+}
 
 export async function apply(ctx: any) {
-  const lifetime = new AbortController();
-  ctx.effect(() => () => {
-    lifetime.abort();
-    if (typeof document !== "undefined") {
-      document.getElementById("hd-workbench-styles")?.remove();
-    }
-  });
-  ctx.effect(() => ctx.locale.register(panel, "en", en));
-  ctx.effect(() => ctx.locale.register(panel, "zh", zh));
-  const t = ctx.locale.bind(panel);
-
-  // $mount is asynchronous: generated methods exist only after it settles, and
-  // the namespace is a traced child service that must be injected, not read
-  // off `ctx.remote` directly. $mount already owns an effect on `ctx` that
-  // unmounts the contribution on fiber disposal. A reload can briefly overlap
-  // the previous generation's disposal, so mounting is retried until aborted.
-  let unmount: (() => Promise<void>) | undefined;
-  let fault: unknown;
-  for (let attempt = 0; attempt < 3 && !unmount && !lifetime.signal.aborted; attempt++) {
-    try {
-      unmount = await ctx.remote.$mount(TYPERT_REMOTE);
-    } catch (e) {
-      fault = e;
-      if (attempt < 2 && !lifetime.signal.aborted) {
-        await new Promise<void>((resolve) => {
-          const onAbort = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(() => {
-            lifetime.signal.removeEventListener("abort", onAbort);
-            resolve();
-          }, 400);
-          lifetime.signal.addEventListener("abort", onAbort, { once: true });
-        });
-      }
-    }
-  }
-  if (lifetime.signal.aborted) {
-    if (unmount) await unmount().catch(() => {});
-    return;
-  }
-
-  const mountUi = (scope: any, api: WorkbenchClient) => {
+  // The gateway attaches the Remote's disposer to the calling fiber.
+  await ctx.remote.$mount(TYPERT_REMOTE);
+  // Cordis 4.1 uses dotted child keys. 4.2 normalizes them to remote:<namespace>.
+  ctx.inject(["slots", "locale", "remote", "remote." + ns], (scope: any) => {
+    scope.effect(() => scope.locale.register(panel, "en", en));
+    scope.effect(() => scope.locale.register(panel, "zh", zh));
+    const t = scope.locale.bind(panel);
     scope.slots.inject("sidebar.panellist", () =>
       scope.slots.register(
         {
@@ -85,65 +73,19 @@ export async function apply(ctx: any) {
           order: 35,
           label: () => t("name"),
         },
-        ({ size }: { size: number }) => (
-          <svg
-            width={size}
-            height={size}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <rect x="2.5" y="4" width="19" height="16" rx="2" />
-            <path d="M15.5 4v16m0-8h6M6 9l3 3-3 3" />
-          </svg>
-        ),
+        PanelIcon,
       ),
     );
-    scope.slots.inject("main", () =>
-      scope.slots.register({ name: "main", key: panel, locale: panel }, (p: any) => {
-        const translate = createTranslator(p.t ?? t);
-        return (
-          <Boundary
-            t={translate}
-            report={(e) => {
-              try {
-                console.error("[herdr-workbench] render failed", e);
-              } catch {}
-            }}
-          >
-            <Workbench api={api} host={DSH_HOST_ENV} t={translate} />
-          </Boundary>
-        );
-      }),
-    );
-  };
-
-  if (unmount) {
-    try {
-      ctx.inject(["remote." + ns], (inner: any) => {
-        const api = createDshClient(() => inner.remote[ns]);
-        mountUi(inner, api);
-      });
-    } catch (e) {
-      try {
-        console.error("[herdr-workbench] namespace injection failed", e);
-      } catch {}
-      await unmount().catch(() => {});
-    }
-  } else {
-    const message = fault instanceof Error ? fault.message : String(fault);
-    try {
-      console.error("[herdr-workbench] Remote mount failed", fault);
-    } catch {}
-    mountUi(
-      ctx,
-      createDshClient(() => {
-        throw Error("Workbench backend remote mount failed: " + message);
-      }),
-    );
-  }
+    scope.slots.inject("main", function* () {
+      // Losing the slot alone must revoke the old panel, even if its service remains.
+      const lifetime = new AbortController();
+      yield () => lifetime.abort();
+      const remote = scope.remote[ns];
+      const api = createDshClient(() => remote, lifetime.signal);
+      yield scope.slots.register(
+        { name: "main", key: panel, locale: panel, inject: () => ({ api }) },
+        Panel,
+      );
+    });
+  });
 }

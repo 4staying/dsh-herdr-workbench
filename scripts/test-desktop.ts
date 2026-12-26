@@ -1,7 +1,7 @@
-// Installed Desktop integration, without a listener, SSH config, profile, or a real terminal.
-// Run after `npm run build`: ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/test-desktop.ts
+// Installed Desktop integration, with an isolated, temporary profile. No network listener, SSH config or real terminal.
+// Run after `npm run build`: ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" --expose-internals scripts/test-desktop.ts
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,7 @@ import { runCli } from "./herdr.ts";
 if (!process.versions.electron) {
   const bin = process.env.DSH_NODE_EXECUTABLE;
   if (!bin) throw Error("Run in a DSH session with DSH_NODE_EXECUTABLE and DSH_INSTALL_DIR");
-  const child = spawnSync(bin, [resolve("scripts/test-desktop.ts")], {
+  const child = spawnSync(bin, ["--expose-internals", resolve("scripts/test-desktop.ts")], {
     stdio: "inherit",
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     timeout: 20000,
@@ -27,7 +27,12 @@ if (!process.versions.electron) {
   const [
     { Context, Service },
     { TypertRegistry },
-    { validateTypertManifest },
+    TypertLoader,
+    { Loader },
+    { ClientModuleRegistry },
+    Boot,
+    { default: Hmr },
+    Timer,
     HostConnection,
     { installConnection },
     Gateway,
@@ -39,6 +44,11 @@ if (!process.versions.electron) {
       "cordis",
       "dsh-typert-registry",
       "dsh-typert-loader",
+      "cordis-plugin-loader",
+      "dsh-client-modules",
+      "dsh-app-boot",
+      "dsh-hmr",
+      "cordis-plugin-timer",
       "dsh-client-connection",
       "dsh-client-connection/client",
       "dsh-api-gateway",
@@ -48,11 +58,28 @@ if (!process.versions.electron) {
     import("react"),
   ]);
   const bundle = (f: string) => import(pathToFileURL(resolve("bundle/dist", f)).href);
-  const [{ default: Workbench }, { TYPERT }, { TYPERT_REMOTE }] = await Promise.all(
-    ["index.js", "typert.js", "remote.js"].map(bundle),
-  );
+  const { TYPERT_REMOTE, TYPERT } = await bundle("remote.js");
+  TypertLoader.validateTypertManifest(TYPERT.package, TYPERT);
+  const pkg = TYPERT.package;
+  mkdirSync(".cache", { recursive: true });
+  const home = mkdtempSync(resolve(".cache/herdr-test-"));
+  const dir = join(home, "profile");
+  mkdirSync(dir);
+  const installed = join(dir, "node_modules", pkg);
+  const profile = {
+    dir,
+    home,
+    installAnchor: join(dir, "package.json"),
+    patchPath: join(dir, "cordis.patch.yml"),
+    overlayPaths: [],
+    startedBundles: [pkg],
+    telemetryDisabledEnv: "1",
+  };
   const host = new Context(),
     client = new Context();
+  host.baseUrl = pathToFileURL(profile.installAnchor).href;
+  host.provide("profileContext");
+  host.set("profileContext", profile);
   const fibers: any[] = [];
   const mount = async (ctx: any, plugin: any, config?: unknown) => {
     const f = ctx.plugin(plugin, config);
@@ -78,23 +105,92 @@ if (!process.versions.electron) {
     await mount(host, Access.default);
     await mount(host, HostConnection);
     await mount(host, Gateway.default);
-    await host.typert.register(validateTypertManifest(TYPERT.package, TYPERT));
-    const workbenchFiber = host.plugin(Workbench, { hcPath: "/fixture/no-hc-may-run" });
-    fibers.push(workbenchFiber);
-    await workbenchFiber;
-    // Replace core before any business calls. No real process or terminal may be started.
-    const launch = {
-      machine: "",
-      space: "s1",
-      tab: "tab1",
-      display: { bg: "#eceae3", fg: "#1f2328", cursor: "#3664c2", cell: [8, 16] },
-      size: { cols: 80, rows: 24 },
+    await mount(host, Loader, { baseUrl: host.baseUrl });
+    await mount(host, Timer.default ?? Timer);
+    await mount(host, Boot.PluginPackages);
+    await mount(host, TypertLoader, { packages: [] });
+    await mount(host, ClientModuleRegistry);
+    let onReady!: () => Promise<void>;
+    host.provide("appReady");
+    host.set("appReady", {
+      onReady(callback: typeof onReady) {
+        onReady = callback;
+        return () => {};
+      },
+    });
+    await mount(host, Hmr, { base: ".", root: [], ignored: ["**/*"] });
+    const source = join(profile.dir, "empty.yml");
+    writeFileSync(source, "[]\n");
+    const enable = (on: boolean) =>
+      writeFileSync(
+        profile.installAnchor,
+        JSON.stringify({
+          name: "herdr-desktop-fixture",
+          private: true,
+          type: "module",
+          dependencies: { [pkg]: "file:./node_modules/" + pkg },
+          dsh: { profile: { bundles: on ? [pkg] : [] } },
+        }),
+      );
+    const install = (dir: string) => {
+      assert.equal(JSON.parse(readFileSync(resolve(dir, "package.json"), "utf8")).name, pkg);
+      rmSync(installed, { force: true, recursive: true });
+      cpSync(resolve(dir), installed, { recursive: true });
     };
+    // Descriptor discovery is asynchronous and completes after loader.await().
+    const settle = async (mounted: boolean) => {
+      await host.loader.await();
+      const deadline = Date.now() + 5000;
+      while (Boolean(host.typert.local.get("herdrWorkbench/run")) !== mounted) {
+        if (Date.now() > deadline) throw Error("Timed out waiting for Typert registration change");
+        await new Promise<void>((done) => setImmediate(done));
+      }
+      assert.equal(Boolean(host.get("herdrWorkbench")), mounted);
+      assert.equal(
+        host.clientModules.clientPath(pkg),
+        mounted ? join(installed, "dist/client.js") : undefined,
+      );
+      assert.equal(Boolean(host.typert.getPackage(pkg)), mounted);
+      for (const d of TYPERT.invocations) {
+        assert.equal(Boolean(host.typert.local.get(d.namespace + "/" + d.method)), mounted);
+      }
+    };
+    const update = async (enabled: boolean) => {
+      enable(enabled);
+      const result = await host.hmr.runExclusive(() => host.hmr.reconcileProfile());
+      assert.equal(result.restartReason, undefined);
+      assert.deepEqual(result.pending, []);
+      assert.deepEqual(result.warnings, []);
+      await settle(enabled);
+    };
+    const previous = process.env.HERDR_TEST_PREVIOUS_BUNDLE;
+    install(previous ?? "bundle");
+    enable(true);
+    await Boot.mountRootInclude(host, source, Boot.readProfilePatches("dsh", profile));
+    await settle(true);
+    await onReady();
+    const unloadHost = () => update(false);
+    // Replace core before any business calls. No real process or terminal may be started.
+    const launch = process.env.HERDR_TEST_LAUNCH
+      ? JSON.parse(process.env.HERDR_TEST_LAUNCH)
+      : {
+          machine: "",
+          cwd: "/fixture/project",
+          follow: false,
+          space: "s1",
+          tab: "tab1",
+          display: { bg: "#eceae3", fg: "#1f2328", cursor: "#3664c2", cell: [8, 16] },
+          size: { cols: 80, rows: 24 },
+        };
     let sent: Buffer[] = [];
     let sizes: number[][] = [];
     let detached = 0;
     let closeOutput = () => {};
-    host.herdrWorkbench.core = {
+    const launches: unknown[] = [];
+    const mockCore = {
+      async hello() {
+        return { version: "fixture" };
+      },
       dispose() {},
       async coreCandidates() {
         return {
@@ -123,7 +219,7 @@ if (!process.versions.electron) {
         return host.herdrWorkbench.core.coreCandidates();
       },
       async run(request: unknown) {
-        assert.deepEqual(request, launch);
+        launches.push(request);
         return "fixture/t1";
       },
       async attach(request: any) {
@@ -150,6 +246,7 @@ if (!process.versions.electron) {
         };
       },
     };
+    host.herdrWorkbench.core = mockCore;
     const hc = host.connection;
     const realFetch = hc.createSharedFetchHandler("/api");
     const authority = "localhost";
@@ -247,10 +344,107 @@ if (!process.versions.electron) {
       },
     });
     await mount(client, ClientGateway);
+    // Run the published client factories, including the Desktop slot registry, without a DOM.
+    function factory(path: string, dependencies: Record<string, unknown>) {
+      let load: ((req: (id: string) => unknown) => any) | undefined;
+      new Function("window", readFileSync(path, "utf8"))({
+        __ModuleLoader__: {
+          load(spec: { factory: typeof load }) {
+            load = spec.factory;
+          },
+        },
+      });
+      assert.ok(load, "client bundle must register with __ModuleLoader__");
+      return load((id) => {
+        assert.ok(Object.hasOwn(dependencies, id), "unexpected client require: " + id);
+        return dependencies[id];
+      });
+    }
+    const loadClient = () => factory(host.clientModules.clientPath(pkg), { react: React });
+    const slotsPackage = "@deepseek-ai/dsh-client-ui-slots/client";
+    const { SlotRegistry } = factory(
+      require.resolve("@deepseek-ai/dsh-client-ui-renderer/client"),
+      {
+        [slotsPackage]: factory(require.resolve(slotsPackage), {}),
+        "@deepseek-ai/cordis": await load("cordis"),
+        react: React,
+        "react/jsx-runtime": await import("react/jsx-runtime"),
+        // Only the registry runs, the renderer never mounts a React root.
+        "react-dom": {},
+        "react-dom/client": {},
+      },
+    );
+    const dicts = new Map<string, unknown>();
+    class MockLocale extends Service {
+      constructor(ctx: any) {
+        super(ctx, "locale");
+      }
+      register(namespace: string, lang: string, dict: unknown) {
+        const key = `${namespace}:${lang}`;
+        if (dicts.has(key)) throw Error(`duplicate locale ${key}`);
+        dicts.set(key, dict);
+        return () => {
+          dicts.delete(key);
+        };
+      }
+      bind() {
+        return (k: string) => k;
+      }
+    }
+    await mount(client, MockLocale);
+    const localeFiber = fibers.at(-1);
+    await mount(client, SlotRegistry);
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const declareFrame = () =>
+      client.slots.register(
+        {
+          name: "root",
+          children: {
+            main: { kind: "keyed", scope: "root" },
+            "sidebar.panellist": { kind: "list", scope: "root" },
+          },
+        },
+        () => null,
+      );
+    let removeFrame = declareFrame();
+    const panelApi = () => {
+      const [panel] = client.slots.entriesOfSlot("main");
+      assert.equal(panel.options.key, "herdr-workbench");
+      return panel.component(panel.inject?.() ?? {}).props.children.props.api;
+    };
+    const assertSlots = (count: number) => {
+      for (const seat of ["main", "sidebar.panellist"])
+        assert.equal(client.slots.entriesOfSlot(seat).length, count);
+    };
+    const assertUiGone = () => {
+      assert.equal(dicts.size, 0);
+      assertSlots(0);
+    };
+    const exercisePrevious = async () => {
+      const oldClient = client.plugin(loadClient());
+      await oldClient;
+      await turn();
+      assertSlots(1);
+      const request = { machine: "", space: "previous", tab: "previous", cwd: "/fixture/project" };
+      assert.equal(await panelApi().call("run", request), "fixture/t1");
+      assert.deepEqual(launches.splice(0), [request]);
+      await oldClient.dispose();
+      assertUiGone();
+      assert.equal(client.remote.herdrWorkbench, undefined);
+      assert.equal(client.typert.remotes.list().length, 0);
+      await unloadHost();
+    };
+    if (previous) {
+      await exercisePrevious();
+      install("bundle");
+      await update(true);
+      host.herdrWorkbench.core = mockCore;
+    }
     const unmountRemote = await client.remote.$mount(TYPERT_REMOTE);
     const api = client.remote.herdrWorkbench;
     assert.deepEqual(await api.screens({}), { ok: true, value: [] });
     assert.deepEqual(await api.run(launch), { ok: true, value: "fixture/t1" });
+    assert.deepEqual(launches.splice(0), [launch]);
     const cand = await api.coreCandidates({});
     assert.equal(cand.ok, true);
     assert.equal(cand.value.selectedPath, "/fixture/bin/hc");
@@ -360,99 +554,98 @@ if (!process.versions.electron) {
       liveScreenCtl.signal,
     );
     assert.deepEqual((await liveScreen.next()).value, { ready: true });
-    await workbenchFiber.dispose();
+    await unloadHost();
     assert.equal(
       (await liveScreen.next()).done,
       true,
       "open screen stream must close on host dispose",
     );
     assert.equal(host.get("herdrWorkbench"), undefined, "service must unregister on host dispose");
-    // Verify built client plugin cleanly mounts, disposes (0 leaked remote/locale/slots), and remounts.
-    let clientFactory: ((req: (id: string) => unknown) => any) | undefined;
-    (globalThis as any).window = {
-      __ModuleLoader__: {
-        load(spec: { factory: (req: (id: string) => unknown) => any }) {
-          clientFactory = spec.factory;
-        },
-      },
-    };
-    new Function(readFileSync(resolve("bundle/dist/client.js"), "utf8"))();
-    assert.ok(clientFactory, "client bundle must register with __ModuleLoader__");
-    const ClientPlugin = clientFactory((mod: string) => {
-      if (mod === "react") return React;
-      throw Error("unexpected client require: " + mod);
-    });
-    const dicts = new Map<string, unknown>();
-    const registeredSlots = new Map<string, unknown>();
-    class MockLocale extends Service {
-      constructor(ctx: any) {
-        super(ctx, "locale");
+    let previousApi: any;
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await update(true);
+      host.herdrWorkbench.core = mockCore;
+      const activation = client.plugin(loadClient());
+      await activation;
+      await turn();
+      assertSlots(1);
+      assert.equal(dicts.size, 2);
+      if (previousApi) await assert.rejects(previousApi.call("run", launch));
+      if (cycle === 0) {
+        const prior = panelApi();
+        await localeFiber.dispose();
+        await turn();
+        assertUiGone();
+        assert.equal((await client.remote.herdrWorkbench.screens({})).ok, true);
+        await mount(client, MockLocale);
+        await turn();
+        assertSlots(1);
+        assert.equal(dicts.size, 2);
+        await assert.rejects(prior.call("run", launch));
       }
-      register(namespace: string, lang: string, dict: unknown) {
-        const key = `${namespace}:${lang}`;
-        if (dicts.has(key)) throw Error(`duplicate locale ${key}`);
-        dicts.set(key, dict);
-        return () => {
-          dicts.delete(key);
-        };
+      if (cycle === 1) {
+        const prior = panelApi();
+        await removeFrame();
+        await turn();
+        await assert.rejects(prior.call("run", launch));
+        assert.equal(dicts.size, 2);
+        removeFrame = declareFrame();
+        await turn();
+        assertSlots(1);
       }
-      bind() {
-        return (k: string) => k;
-      }
+      const bound = panelApi();
+      await assert.rejects(bound.call("run", { ...launch, machine: "-bad" }));
+      assert.equal(launches.length, 0);
+      assert.equal(await bound.call("run", launch), "fixture/t1");
+      assert.deepEqual(launches.splice(0), [launch]);
+      const screen = await bound.stream(
+        "screen",
+        { id: randomUUID() },
+        new AbortController().signal,
+      );
+      const events = screen[Symbol.asyncIterator]();
+      assert.deepEqual((await events.next()).value, { ready: true });
+      const beforeDetach = detached;
+      const term = await bound.attach("fixture/t1", {
+        signal: new AbortController().signal,
+        cols: 80,
+        rows: 24,
+        onData() {},
+        onEnd() {},
+      });
+      const closed = assert.rejects(events.next(), { code: "gateway/cancelled" });
+      await activation.dispose();
+      await closed;
+      await turn();
+      assert.ok(detached > beforeDetach, "unmount must detach the live viewer");
+      term.detach();
+      assert.deepEqual(host.herdrWorkbench.bus.list(), []);
+      await assert.rejects(bound.call("run", launch));
+      assert.equal(launches.length, 0);
+      assertUiGone();
+      assert.equal(client.remote.herdrWorkbench, undefined);
+      assert.equal(client.typert.remotes.list().length, 0);
+      await unloadHost();
+      assert.equal(host.get("connection") !== undefined, true);
+      previousApi = bound;
     }
-    class MockSlots extends Service {
-      constructor(ctx: any) {
-        super(ctx, "slots");
-      }
-      inject(key: string, cb: () => unknown) {
-        const caller = this.ctx;
-        return caller.effect(() => {
-          const d = caller.effect(cb, `slots.inject(${key}): decl`);
-          return () => {
-            void d();
-          };
-        }, `slots.inject(${key})`);
-      }
-      register(meta: { name: string; id?: string; key?: string }, comp: unknown) {
-        const caller = this.ctx;
-        const slotKey = `${meta.name}:${meta.id || meta.key}`;
-        if (registeredSlots.has(slotKey)) throw Error(`duplicate slot ${slotKey}`);
-        registeredSlots.set(slotKey, comp);
-        return caller.effect(
-          () => () => {
-            registeredSlots.delete(slotKey);
-          },
-          `slots.register(${slotKey})`,
-        );
-      }
+    if (previous) {
+      install(previous);
+      await update(true);
+      host.herdrWorkbench.core = mockCore;
+      await exercisePrevious();
     }
-    await mount(client, MockLocale);
-    await mount(client, MockSlots);
-    const cf1 = client.plugin(ClientPlugin);
-    await cf1;
-    await new Promise((r) => setTimeout(r, 30));
-    assert.ok(client.remote.herdrWorkbench, "client plugin must mount remote namespace");
-    assert.equal(registeredSlots.size, 2, "client plugin must register sidebar and main slots");
-    await cf1.dispose();
-    assert.equal(client.remote.herdrWorkbench, undefined, "client dispose must unmount remote");
-    assert.equal(dicts.size, 0, "client dispose must unregister locales");
-    assert.equal(registeredSlots.size, 0, "client dispose must unregister all slots");
-    const cf2 = client.plugin(ClientPlugin);
-    await cf2;
-    await new Promise((r) => setTimeout(r, 30));
-    assert.ok(client.remote.herdrWorkbench, "client plugin must remount after dispose");
-    assert.equal(registeredSlots.size, 2, "client plugin must re-register slots after dispose");
-    await cf2.dispose();
-    assert.equal(registeredSlots.size, 0);
+    await removeFrame();
     await auth.release();
     assert.deepEqual(hc.admit({ headers: { host: authority, cookie } }), { rejection: 401 });
     console.log(
-      `Desktop ${require(join(anchor, "package.json")).version}: strict artifacts, token/Peer admission, generated Remote screens/execute/reply, CLI, attach/uplink/cancel, duplicate-mount refusal, Cordis host+client unload and remount verified in memory.`,
+      `Desktop ${require(join(anchor, "package.json")).version}: strict artifacts, token/Peer admission, generated Remote screens/execute/reply, CLI, attach/uplink/cancel, duplicate-mount refusal, Cordis loader, strict descriptor teardown, full plugin unload and remount verified in memory.`,
     );
   } finally {
     await auth?.release?.();
     for (const fiber of fibers.reverse()) await fiber.dispose();
     await client.fiber.dispose();
     await host.fiber.dispose();
+    rmSync(home, { recursive: true, force: true });
   }
 }

@@ -120,7 +120,9 @@ A: To avoid touching remote machines before you confirm your environment, the fi
 A: The workbench focuses on terminal and agent orchestration (file browsing and theming are handled by the DeepSeek Harness host), while still supporting pasting files/images directly into terminals and running Git inside them.
 
 **Q: Anything to keep in mind before disabling or upgrading the plugin?**  
-A: You can disable or uninstall it directly from the DeepSeek Harness Plugins page without affecting running `herdr-core` tasks. If you are developing locally and rebuilt the host bundle, restarting DSH once before uninstalling or reloading gives the cleanest lifecycle transition.
+A: You can disable or uninstall it directly from the DeepSeek Harness Plugins page without affecting running `herdr-core` tasks. Re-enable it to reattach to existing terminals.
+
+**Known update issue on Desktop 0.4.0-alpha.2.** After upgrading from 0.5.7 in the same process, the gateway can reuse the previous launch definition and reject a default shell before it reaches the core. Disabling and re-enabling the plugin does not reliably clear the host loader’s cache.
 
 ---
 

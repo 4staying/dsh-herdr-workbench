@@ -12,37 +12,34 @@ import { toError, type WorkbenchClient, type WorkbenchTransport } from "../proto
  */
 export function createDshWireEndpoints(
   read: () => any,
-  ready: Promise<unknown> = Promise.resolve(),
+  lifetime?: AbortSignal,
 ): WireClientEndpoints {
   const endpoints = (): any => {
+    lifetime?.throwIfAborted();
     const remote = read();
-    if (!remote) throw new Error("Herdr Remote is not mounted yet; please retry shortly.");
+    if (!remote) throw new Error("Herdr Remote is unavailable.");
     return remote;
   };
   return {
-    async call(method, request) {
-      await ready;
+    async call(method, request, signal) {
+      signal?.throwIfAborted();
       const result = await endpoints()[method](request);
+      lifetime?.throwIfAborted();
+      signal?.throwIfAborted();
       if (!result.ok) throw toError(result.error);
       return result.value;
     },
     async stream(method, request, signal): Promise<WireStreamHandle> {
-      await ready;
-      return endpoints()[method](request, signal);
+      signal.throwIfAborted();
+      return endpoints()[method](request, lifetime ? AbortSignal.any([signal, lifetime]) : signal);
     },
   };
 }
 
-export function createDshTransport(
-  read: () => any,
-  ready: Promise<unknown> = Promise.resolve(),
-): WorkbenchTransport {
-  return new WireClientTransport(createDshWireEndpoints(read, ready));
+export function createDshTransport(read: () => any, lifetime?: AbortSignal): WorkbenchTransport {
+  return new WireClientTransport(createDshWireEndpoints(read, lifetime));
 }
 
-export function createDshClient(
-  read: () => any,
-  ready: Promise<unknown> = Promise.resolve(),
-): WorkbenchClient {
-  return createWorkbenchClient(createDshTransport(read, ready));
+export function createDshClient(read: () => any, lifetime?: AbortSignal): WorkbenchClient {
+  return createWorkbenchClient(createDshTransport(read, lifetime));
 }

@@ -5,7 +5,7 @@
 ## 证据和复查方法
 
 - **命令目录核对**：[原版命令手册](../_reference/herdr-app/docs/commands.md) 的 79 个 `##` 命令与 [本项目命令描述符](../src/generated/commands.json) 逐 ID 比较，差集均为空。下表按操作目的列出全部 79 个；**名字一致不代表操作能成功**。CLI 查询 `ls / status / commands`、机器操作、界面按钮和键位另行核查。
-- **当前离线套件：`npm test` 122/122 通过**（不是端到端覆盖率；此前一次独立审查记录为 52/52，其余为随后新增的 Kitty、键位、CLI 与工作台测试）。在项目根运行：
+- **早期离线套件记录：`npm test` 122/122 通过**（不是端到端覆盖率；此前一次独立审查记录为 52/52，其余为随后新增的 Kitty、键位、CLI 与工作台测试）。在项目根运行：
   ```sh
   npm test
   ```
@@ -14,6 +14,14 @@
 - **进程级夹具**：[host-process.test.ts](../tests/host-process.test.ts) 在临时目录写一个可执行的假 `hc`，由真实 `spawn` 启动并走真实分帧：`--version` 发现、hello、事件流、attach 数据/输入/resize/focus/facts、doc.get/set、`terminal.run` 的参数/labels/cwd/keep、`machine ls`、安装探测、label 与 kill；另一个用例验证不握手时会超时并回收子进程。全程没有安装的 `hc`、网络、SSH 或机器状态。
 - **Desktop 运行时证据**：`node scripts/test-desktop.ts` 用已安装 Desktop 的同一个 `$DSH_NODE_EXECUTABLE`、独立内存 Cordis Context 与真实 Typert Loader/Registry/Gateway/Connection 跑通：严格 manifest 校验、token/Peer 准入与拒绝、`$mount` 生成的 Client 方法、`screens` → 屏幕流 → `execute` → `reply`、CLI、以及 fake attach 的双向字节/输入/resize/取消。它没有打开 HTTP 监听、图形客户端、`hc`、SSH 或真实 core。
 - **归类**：以下「差异」是已见的实现差别；「待测」需要操作验证；「夹具」只对其列出的子目标有效。仅排除 Herdr Mod 执行/扩展、换肤、Files 文件浏览、Git/Worktree。由 DSH 或 OS 承接的动作仍算差异/待测。
+
+## 同进程热替换与回退
+
+使用 Desktop `0.4.0-alpha.2` 随附的 Cordis、HMR、Typert 和客户端插槽注册器。测试使用仓库内临时配置、内存连接、模拟语言服务和模拟 core。Chrome 在工作台启动对话框中提交本地默认 Shell，Desktop 测试用该请求调用严格网关。
+
+- 设置 `DSH_NODE_EXECUTABLE` 和 `DSH_INSTALL_DIR` 后运行 `node tests/browser/run.mjs`。同一版本多次卸载和启用时，逐次检查宿主、客户端入口、接口定义、Remote、插槽、词典和流的撤销。撤回插槽或语言服务时，旧面板必须失去调用权限，恢复后一次启动只能产生一次调用。
+- 同时将 `HERDR_TEST_PREVIOUS_BUNDLE` 设为已解包的 0.5.7 目录，复测卸载和换包。原版加载器会在已经撤销旧注册后复用旧定义，导致 `herdrWorkbench/run` 返回 `gateway/input-invalid`。这个用例应保持失败，直到目标宿主通过真实的换包测试。
+- 在隔离实验中，修改加载器以按存活的 Cordis 实例管理定义后，同一请求通过。另用 0.5.7、0.5.8、0.5.9 发布包验证了直接换包和回退时的宿主与网关定义。工作台包本身不含宿主修改。以上结果不覆盖真实终端或 SSH。
 
 ## 全命令对账
 
@@ -179,7 +187,7 @@
 | 语法     | `node --check` 通过全部 `bundle/dist/*.js`。                                                                                                                                                                      |
 | 安装状态 | `plugin_manager list_bundles`：`@local/dsh-herdr-workbench` 0.1.0，`installed:true`、`enabled:true`、`source:link:<workspace>/bundle`，行 `herdr-workbench`。                                                     |
 | 全量验证 | `npm run verify`：typecheck + **122/122** 离线夹具 + build + Desktop 0.2.2-rc.5 内存运行时全部通过。                                                                                                              |
-| 已知剩余 | 真实 core/终端上的 M0–M4、真实机器管理与更新、IME/系统剪贴板/图形/通知、实际 Finder/Explorer 打开；运行中的 Host 仍是启动时版本，Host 侧新方法需重启 DSH。                                                        |
+| 已知剩余 | 真实 core/终端上的 M0–M4、真实机器管理与更新、IME/系统剪贴板/图形/通知、实际 Finder/Explorer 打开；当时的验证未覆盖同一进程内替换 Host 和网关定义。                                                               |
 
 ## M0–M4 手工验收卡（待执行，不是操作授权）
 
