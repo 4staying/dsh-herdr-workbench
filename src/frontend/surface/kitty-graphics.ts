@@ -1,4 +1,5 @@
 import type { Terminal, IMarker, IDisposable } from "@xterm/xterm";
+import { themeService } from "./terminal-colors.ts";
 import {
   gridSlice,
   paletteColor,
@@ -11,7 +12,7 @@ import {
 const ascii = new TextDecoder("ascii"),
   MAX = 16 * 1024 * 1024,
   PIXELS = 8 * 1024 * 1024;
-export type KittyFrame = Uint8Array | { graphics: string };
+export type KittyFrame = Uint8Array | { graphics: string } | { cancel: true };
 /** Only intercept ESC _ G ... ST; preserve every other byte verbatim. Bound a
  * single APC independently of the image budget, including across transport frames. */
 export class KittyFramer {
@@ -65,6 +66,9 @@ export class KittyFramer {
       }
       if (this.state === 2) {
         if (b === 71) {
+          // Preserve the APC envelope: ESC terminates any preceding incomplete
+          // CSI, OSC or DCS in xterm even when we consume the graphic payload.
+          result.push(Uint8Array.of(27, 95));
           this.state = 3;
           this.body = "";
           this.drop = false;
@@ -83,6 +87,7 @@ export class KittyFramer {
           continue;
         }
         if (b === 24 || b === 26) {
+          result.push(Uint8Array.of(b), { cancel: true });
           this.state = 0;
           this.body = "";
           start = i + 1;
@@ -111,12 +116,13 @@ export class KittyFramer {
         continue;
       }
       if (b === 92) {
-        if (!this.drop) result.push({ graphics: this.body });
+        result.push(Uint8Array.of(27, 92), this.drop ? { cancel: true } : { graphics: this.body });
         this.body = "";
         this.state = 0;
         start = i + 1;
         continue;
       }
+      result.push({ cancel: true });
       this.body = "";
       this.state = 1;
       start = i;
@@ -235,6 +241,9 @@ export class KittyImages {
   readonly placements: DirectPlacement[] = [];
   private seq = 1;
   private byNumber = new Map<number, number>();
+  cancelTransfer() {
+    this.chunks = undefined;
+  }
   private chunks?: { p: Params; encoded: string[]; n: number };
   private dead = false;
   constructor(
@@ -282,6 +291,9 @@ export class KittyImages {
       )
         throw Error("EINVAL:bad header");
       for (const pair of header.split(",").filter(Boolean)) p[pair[0]] = pair.slice(2);
+      // Only m (more) and q (quiet) belong to continuation packets.
+      // A new header must never be consumed as part of a stale upload.
+      if (this.chunks && Object.keys(p).some((k) => k !== "m" && k !== "q")) this.cancelTransfer();
       let data = body;
       if (this.chunks || p.m === "1") {
         if (!this.chunks) this.chunks = { p, encoded: [], n: 0 };
@@ -337,6 +349,8 @@ export class KittyImages {
             if (!this.placements.some((p) => p.id === image)) {
               this.images.get(image)?.close();
               this.images.delete(image);
+              for (const [key, value] of this.byNumber)
+                if (value === image) this.byNumber.delete(key);
             }
         return "";
       }
@@ -427,6 +441,7 @@ export class KittyImages {
       }
       if (quiet === 0 && prefix && !this.dead) this.reply(`\x1b_G${prefix};OK\x1b\\`);
     } catch (e) {
+      this.cancelTransfer();
       if (quiet < 2 && prefix && !this.dead)
         this.reply(
           `\x1b_G${prefix};${e instanceof Error && /^[A-Z][A-Z0-9]+:/.test(e.message) ? e.message : "EINVAL:invalid graphic"}\x1b\\`,
@@ -528,6 +543,7 @@ export function graphicsLayer(term: Terminal, reply: (s: string) => void) {
       else virtualById.set(p.id, [p]);
     }
     if (virtualById) {
+      const colors = themeService(term)?.colors;
       for (const run of placeholderRuns(buf, term.cols, term.rows)) {
         const im = model.images.get(run.image);
         const bucket = im ? virtualById.get(run.image) : undefined;
@@ -540,7 +556,8 @@ export function graphicsLayer(term: Terminal, reply: (s: string) => void) {
         g.fillStyle = paletteColor(
           run.background,
           run.rgb,
-          term.options.theme?.background || "#101318",
+          colors?.background.css ?? term.options.theme?.background ?? "#101318",
+          colors?.ansi,
         );
         g.fillRect(run.x * cw, run.y * ch, run.width * cw, ch);
         const geometry = gridSlice(run, im.width, im.height, p.cols, p.rows, cw, ch);
@@ -590,6 +607,10 @@ export function graphicsLayer(term: Terminal, reply: (s: string) => void) {
         if (destroyed) return;
         if (f instanceof Uint8Array) {
           parts.push(f);
+          continue;
+        }
+        if ("cancel" in f) {
+          model.cancelTransfer();
           continue;
         }
         await flush();

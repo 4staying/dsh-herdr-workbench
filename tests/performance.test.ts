@@ -30,10 +30,8 @@ test("KittyFramer keeps ordinary ANSI bursts as a single zero-split frame", () =
   const tricky = Buffer.from("a\x1b\x1b_Ga=T,i=1;AA==\x1b\\b\x1b_\x1b_Ga=d\x1b\\c");
   const out = new KittyFramer().feed(tricky);
   const bytes = Buffer.concat(out.filter((x): x is Uint8Array => x instanceof Uint8Array));
-  const cmds = out
-    .filter((x): x is { graphics: string } => !(x instanceof Uint8Array))
-    .map((x) => x.graphics);
-  assert.equal(bytes.toString(), "a\x1bb\x1b_c");
+  const cmds = out.filter((x): x is { graphics: string } => "graphics" in x).map((x) => x.graphics);
+  assert.equal(bytes.toString(), "a\x1b\x1b_\x1b\\b\x1b_\x1b_\x1b\\c");
   assert.deepEqual(cmds, ["a=T,i=1;AA==", "a=d"]);
 });
 
@@ -379,18 +377,18 @@ test("KittyFramer decodes large ASCII APC payloads accurately and drops oversize
   const f = new KittyFramer();
   const payload = "A".repeat(40_000);
   const out = f.feed(Buffer.from(`pre\x1b_Ga=t,f=100;${payload}\x1b\\post`));
-  assert.equal(out.length, 3);
+  assert.equal(out.length, 5);
   assert.equal(Buffer.from(out[0] as Uint8Array).toString(), "pre");
-  assert.deepEqual(out[1], { graphics: `a=t,f=100;${payload}` });
-  assert.equal(Buffer.from(out[2] as Uint8Array).toString(), "post");
+  assert.deepEqual(out[3], { graphics: `a=t,f=100;${payload}` });
+  assert.equal(Buffer.from(out[4] as Uint8Array).toString(), "post");
 
   const huge = "B".repeat(70_000);
   const dropped = new KittyFramer().feed(Buffer.from(`ok1\x1b_G${huge}\x1b\\ok2`));
   assert.equal(
     Buffer.concat(dropped.filter((x): x is Uint8Array => x instanceof Uint8Array)).toString(),
-    "ok1ok2",
+    "ok1\x1b_\x1b\\ok2",
   );
-  assert.equal(dropped.filter((x) => !(x instanceof Uint8Array)).length, 0);
+  assert.equal(dropped.filter((x) => "graphics" in x).length, 0);
 });
 
 test("listBinaries parallel discovery preserves deterministic priority order and symlink deduplication", async () => {

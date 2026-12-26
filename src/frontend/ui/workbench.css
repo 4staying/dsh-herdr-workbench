@@ -3844,9 +3844,11 @@ body[data-ds-dark-theme] .hd-work[data-theme="follow-dsh"] .hd-dialog {
 }
 
 .hd-work .hd-term,
-.hd-work .hd-term-stage,
-.hd-work .hd-term-host .xterm-viewport {
+.hd-work .hd-term-stage {
   background-color: var(--bg-term) !important;
+}
+.hd-work .hd-term-host .xterm-viewport {
+  background-color: var(--hd-terminal-bg, var(--bg-term)) !important;
 }
 .hd-work .hd-term-status {
   background: var(--bg-term-status);

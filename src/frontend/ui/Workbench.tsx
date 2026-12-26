@@ -67,6 +67,7 @@ import {
   PeekBar,
   TerminalPane,
   XTERM_CSS,
+  initialTerminalView,
   backgroundTerminals,
   priority,
   statusOf,
@@ -435,6 +436,13 @@ export function Workbench({
     [msg, Msg] = React.useState(""),
     [toasts, setToasts] = React.useState<Toast[]>([]),
     [viewed, V] = React.useState<string[]>([]);
+  React.useLayoutEffect(() => {
+    w.launchView = (kind) =>
+      root.current ? initialTerminalView(root.current, prefs, kind) : undefined;
+    return () => {
+      w.launchView = undefined;
+    };
+  }, [w, prefs]);
   const [coreInfo, setCoreInfo] = React.useState<CoreCandidatesInfo | null>(() => {
     try {
       const raw = JSON.parse(sessionStorage.getItem("herdr.coreInfo") ?? "null");

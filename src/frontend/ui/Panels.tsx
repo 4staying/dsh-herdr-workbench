@@ -740,24 +740,36 @@ export function Settings({
             ["scrollSpeed", t("scrollSpeed"), 0.1, 5, 0.1],
             ["cellWidth", t("cellWidth"), 0.8, 2, 0.05],
           ] as const
-        ).map(([k, label, min, max, step]) => (
-          <label key={k} className="hd-slider-row">
-            <div className="hd-slider-head">
-              <span>{label}</span>
-              <span className="hd-slider-val">{prefs[k]}</span>
-            </div>
-            <input
-              type="range"
-              min={min}
-              max={max}
-              step={step}
-              value={prefs[k]}
-              onChange={(e) => change({ [k]: +e.target.value })}
-            />
-          </label>
-        ))}
+        )
+          .filter(([k]) => k !== "minimumContrastRatio" || prefs.minimumContrastRatio !== undefined)
+          .map(([k, label, min, max, step]) => (
+            <label key={k} className="hd-slider-row">
+              <div className="hd-slider-head">
+                <span>{label}</span>
+                <span className="hd-slider-val">{prefs[k]}</span>
+              </div>
+              <input
+                type="range"
+                min={min}
+                max={max}
+                step={step}
+                value={prefs[k]}
+                onChange={(e) => change({ [k]: +e.target.value })}
+              />
+            </label>
+          ))}
       </div>
       <div className="hd-card-group">
+        <ToggleRow
+          label={t("autoContrast")}
+          checked={prefs.minimumContrastRatio === undefined}
+          onChange={(v) => change({ minimumContrastRatio: v ? undefined : 1 })}
+        />
+        <ToggleRow
+          label={t("softenDarkBackgrounds")}
+          checked={!!prefs.softenDarkBackgrounds}
+          onChange={(v) => change({ softenDarkBackgrounds: v })}
+        />
         <ToggleRow
           label={t("showPaneScrollbars")}
           checked={!!prefs.paneScrollbars}

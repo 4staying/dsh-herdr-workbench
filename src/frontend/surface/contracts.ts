@@ -63,7 +63,9 @@ export interface TerminalSettings {
   fontFamily?: string;
   scrollback?: number;
   lineHeight?: number;
+  /** Omitted means automatic. An explicit 1 disables contrast correction. */
   minimumContrastRatio?: number;
+  softenDarkBackgrounds?: boolean;
   fontWeight?: number;
   fontWeightBold?: number;
   scrollSpeed?: number;

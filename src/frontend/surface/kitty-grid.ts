@@ -1,24 +1,53 @@
 import type { IBuffer, Terminal } from "@xterm/xterm";
-/** xterm 6 does not retain SGR 58 on a cell unless it is actually
- * underlined. The Kitty image ID lives in that color even with no underline.
- * Set only the persistence bit for such SGRs; the normal parser still handles
- * all colors/styles. Do not patch a global prototype or change the glyph. */
+// In xterm 6 the SGR 59 sentinel (-1) is masked to the same value as RGB
+// white. Remember explicit white on the immutable extension, not on the pane.
+const WHITE = 0x3ffffff;
+const explicitWhite = new WeakSet<object>();
+function placementColor(ext?: { underlineColor: number }) {
+  const raw = ext?.underlineColor;
+  if (!ext || raw === undefined || (raw === WHITE && !explicitWhite.has(ext))) return 0;
+  return raw & ((raw & 0x3000000) === 0x3000000 ? 0xffffff : 0xff);
+}
+
+/** xterm 6 only persists extended attributes when an underline or URL is
+ * active. Retain the placement ID at the point xterm applies SGR 58, after
+ * preceding resets and without guessing which numeric parameters are colors.
+ * Scope this compatibility hook to this viewer, never the shared prototype. */
 export function retainKittyPlacementColors(term: Terminal) {
-  const inputHandler = (
-    term as unknown as { _core?: { _inputHandler?: { getAttrData(): { bg: number } } } }
-  )._core?._inputHandler;
-  return term.parser.registerCsiHandler({ final: "m" }, (params) => {
-    const len = params.length;
-    if (!len || !inputHandler) return false;
-    for (let i = 0; i < len; i++) {
-      const p = params[i];
-      if (p === 58 || (Array.isArray(p) && p[0] === 58)) {
-        inputHandler.getAttrData().bg |= 0x10000000;
-        break;
-      }
+  type Attr = { bg: number; extended: { underlineColor: number } };
+  type Input = {
+    _extractColor(params: { params: Int32Array }, pos: number, attr: Attr): number;
+    _processUnderline(style: number, attr: Attr): void;
+  };
+  const handler = (term as unknown as { _core?: { _inputHandler?: Input } })._core?._inputHandler;
+  const extract = handler?._extractColor;
+  const underline = handler?._processUnderline;
+  if (!handler || !extract || !underline) return { dispose() {} };
+  const apply: Input["_extractColor"] = function (params, pos, attr) {
+    const advance = extract.call(handler, params, pos, attr);
+    if (params.params[pos] === 58 && attr.extended.underlineColor & 0x3000000) {
+      if (attr.extended.underlineColor === WHITE) explicitWhite.add(attr.extended);
+      attr.bg |= 0x10000000; // BgFlags.HAS_EXTENDED
     }
-    return false;
-  });
+    return advance;
+  };
+  // SGR 24 removes the underline style without resetting its color.
+  const style: Input["_processUnderline"] = (value, attr) => {
+    const id = placementColor(attr.extended);
+    underline.call(handler, value, attr);
+    if (id) {
+      if (id === 0xffffff) explicitWhite.add(attr.extended);
+      attr.bg |= 0x10000000;
+    }
+  };
+  handler._processUnderline = style;
+  handler._extractColor = apply;
+  return {
+    dispose() {
+      if (handler._processUnderline === style) handler._processUnderline = underline;
+      if (handler._extractColor === apply) handler._extractColor = extract;
+    },
+  };
 }
 // Unicode 6.0 wire identifiers, not a dynamic Unicode category. Protocol table:
 // https://raw.githubusercontent.com/kovidgoyal/kitty/master/gen/rowcolumn-diacritics.txt
@@ -70,8 +99,7 @@ export function placeholderRuns(buf: IBuffer, cols: number, rows: number): Place
         extended?: { underlineColor: number };
         hasExtendedAttrs?(): number;
       };
-      const raw = ex.hasExtendedAttrs?.() ? ex.extended?.underlineColor : undefined;
-      const placement = raw !== undefined && raw >= 0 ? raw & 0xffffff : 0,
+      const placement = ex.hasExtendedAttrs?.() ? placementColor(ex.extended) : 0,
         bg = c.getBgColor(),
         rgb = c.isBgRGB();
       if (
@@ -136,33 +164,13 @@ export function gridSlice(
     y1 - y0,
   ] as const;
 }
-export function paletteColor(n: number, rgb: boolean, base: string) {
+export function paletteColor(
+  n: number,
+  rgb: boolean,
+  base: string,
+  ansi?: readonly { css: string }[],
+) {
   if (n < 0) return base;
   if (rgb) return "#" + n.toString(16).padStart(6, "0");
-  if (n < 16)
-    return [
-      "#2e3436",
-      "#cc0000",
-      "#4e9a06",
-      "#c4a000",
-      "#3465a4",
-      "#75507b",
-      "#06989a",
-      "#d3d7cf",
-      "#555753",
-      "#ef2929",
-      "#8ae234",
-      "#fce94f",
-      "#729fcf",
-      "#ad7fa8",
-      "#34e2e2",
-      "#eeeeec",
-    ][n];
-  if (n >= 232) {
-    const v = 8 + (n - 232) * 10;
-    return `rgb(${v},${v},${v})`;
-  }
-  const v = n - 16,
-    r = [0, 95, 135, 175, 215, 255];
-  return `rgb(${r[Math.floor(v / 36)]},${r[Math.floor(v / 6) % 6]},${r[v % 6]})`;
+  return ansi?.[n]?.css ?? base;
 }

@@ -61,6 +61,7 @@ export function cleanPrefs(raw: unknown): Prefs {
     "sounds",
     "copyOnSelect",
     "clipboardWrite",
+    "softenDarkBackgrounds",
     "macOptionIsMeta",
     "paneScrollbars",
   ] as const)
@@ -82,7 +83,7 @@ export const defaults = (): Prefs => ({
   sounds: true,
   fontSize: 14,
   lineHeight: 1,
-  minimumContrastRatio: 1,
+  softenDarkBackgrounds: false,
   copyOnSelect: true,
   clipboardWrite: true,
   fontWeight: 500,
