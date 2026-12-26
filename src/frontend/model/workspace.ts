@@ -35,8 +35,8 @@ export function folderBasename(path?: string | null) {
 }
 const pendingSaves = new Map<string, unknown>();
 let flushHandle: ReturnType<typeof setTimeout> | undefined;
-let flushHooked = false;
 function flushSaves() {
+  if (typeof window !== "undefined") window.removeEventListener("pagehide", flushSaves);
   if (flushHandle !== undefined) {
     clearTimeout(flushHandle);
     flushHandle = undefined;
@@ -59,8 +59,7 @@ function load<T>(key: string, fallback: T) {
 }
 function save(key: string, value: unknown) {
   pendingSaves.set(key, value);
-  if (!flushHooked && typeof window !== "undefined") {
-    flushHooked = true;
+  if (flushHandle === undefined && typeof window !== "undefined") {
     window.addEventListener("pagehide", flushSaves);
   }
   if (flushHandle === undefined) {
@@ -557,11 +556,7 @@ export class Workspace {
         // connection that actually delivered a baseline, and is bounded.
         if (!everOnline) {
           this.phase = "off";
-          // $mount/transport faults are local and say nothing about the core.
-          const detail = reason(e);
-          this.error = /Herdr Remote|endpoints\b/.test(detail)
-            ? "Workbench backend remote is not ready yet; please reload the page and retry."
-            : detail;
+          this.error = reason(e);
           this.changed();
           break;
         }

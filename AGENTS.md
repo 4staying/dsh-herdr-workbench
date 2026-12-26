@@ -1,5 +1,18 @@
 # AGENTS.md — Coding Agent Guide for `dsh-herdr-app`
 
+## First principle — Cordis spatiotemporal composability
+
+**Every component must be freely composable in space and time.** A user may add, remove, replace, isolate, disable, upgrade or roll back any component, in any order, repeatedly, while work is in flight. If a dependency fails, unrelated functions must remain usable. Never require a DSH restart, coordinated deployment, fixed loading order or manual cleanup to make a change safe. Treat a violation as a release blocker.
+
+- **Temporal composability.** Each activation owns its effects. Register cleanup alongside acquisition, including partial setup and async work. Use the owning Cordis context, its effect-aware APIs and the corresponding UI lifecycle. After withdrawal the remaining system must behave as if this activation had never been present. Release streams, listeners, timers and pending work. Late results and old disposers must never mutate a successor or another scope. Detach viewers and leave user terminals running.
+- **Spatial composability.** Declare dependencies through `inject` in the smallest scope that needs them. Services can appear late, disappear or change identity. Withdraw only the affected behavior and let it reactivate automatically when its dependencies return. Respect isolated contexts. Never cache a service or a capability across its lifetime.
+- **Replace the whole plugin.** The host, its strict Typert definitions, the generated Remote and the UI belong to one installation. Withdraw dependents, dispose the old activation completely, then activate the replacement from its own artifacts. Never leave a manifest registered under a longer-lived owner. Never use version negotiation, field stripping, retry loops or a restart to conceal stale registrations. Keep the wire strict and never replay a mutation.
+- **Evidence before release.** In one running Desktop process, use the real loader to mount, exercise, unload, replace and roll back the bundle. At the unloaded boundary prove that no service, descriptor, Remote, slot, locale, listener, timer or stream owned by the previous activation remains. Check that unrelated components and user terminals survive. Exercise the real launcher through the strict gateway after replacement and verify one dispatch per action. Record the cases tested and any gaps.
+
+**Incident to retain.** In `f424706` the 0.5.8 launcher began sending `display` and `size` on `run`. With the 0.5.7 definition still loaded, even a default shell failed before dispatch. The 0.5.9 client inherited that regression. The original tests paired matching descriptors and submitted a hand-built request. They never proved that the old definitions left with the old plugin. On Desktop 0.4.0-alpha.2 even a complete removal followed by reinstallation can register the earlier manifest again. The [Typert loader](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/typert/loader/src/index.ts#L322-L438) owns that cache. Verify replacement on the target runtime and report any upstream blocker explicitly.
+
+Read [the Cordis design paper](https://arxiv.org/abs/2608.25512) and the DSH guides to [effects](https://deepseek-harness.github.io/deepseek-harness/develop/cordis-tutorial/02-lifecycle-and-effects), [service dependencies](https://deepseek-harness.github.io/deepseek-harness/develop/cordis-tutorial/03-services) and [composition and HMR](https://deepseek-harness.github.io/deepseek-harness/develop/cordis-tutorial/06-composition-and-hmr). Apply those principles across the RPC boundary as well as within a single context.
+
 **Herdr Workbench** (`dsh-herdr-workbench`, `0.5.x`) is a decoupled 5-layer terminal & coding-agent workbench attached to `herdr-core` via the official `hc` CLI. It packages as a DeepSeek Harness (DSH) Desktop plugin (`bundle/`), while keeping its protocol, backend, adapters, and TS frontend strictly isolated so future standalone apps, remote `client -> hub -> agent/compute` topologies, or non-TS backends can plug in cleanly.
 
 ---
@@ -52,13 +65,15 @@ npm test
 node --check bundle/dist/client.js && node --check bundle/dist/index.js
 ```
 
-Run the in-memory Desktop integration test on macOS (without touching user profiles or opening a window):
+Run the Desktop integration test on macOS. It creates a disposable profile inside the repository, with in-memory transport and a fake core. It opens no window.
 
 ```sh
 ELECTRON_RUN_AS_NODE=1 \
 DSH_INSTALL_DIR="/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh" \
-"/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" scripts/test-desktop.ts
+"/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" --expose-internals scripts/test-desktop.ts
 ```
+
+Run `npm ci --prefix tests/browser` and then `node tests/browser/run.mjs` with `DSH_INSTALL_DIR` and `DSH_NODE_EXECUTABLE` set to the paths above. Chrome submits a synthetic default-shell launch from the actual dialog. The Desktop harness passes that request through the built client and real Typert gateway. Set `HERDR_TEST_PREVIOUS_BUNDLE` to an unpacked 0.5.7 bundle directory for the same-process upgrade test. A stale gateway on that path is a failed test. Do not declare an upgrade verified from a same-version remount.
 
 Tip: To inspect installed DSH Desktop internals (tokens, Cordis, plugin manager, HMR), you can read `/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/` via `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" -e '...'`.
 
@@ -80,9 +95,9 @@ Context worth knowing before touching adapters, DSH integration, styles, or xter
   - `bundle/` is the public npm package `dsh-herdr-workbench` (the workspace root is private). See Section 5 for the npm release flow and Trusted Publishing setup.
 - **Client bundle externalization**: `bundle/dist/client.js` is built as a self-contained CJS factory where only `react` is external. Do not runtime-import `@deepseek-ai/dsh-client-ui-primitives` or other DSH client packages; rely on DSH CSS variables (`--dsw-alias-*`, `--dsw-specific-*`, `--dsh-frame-*`) instead.
 - **Cordis disposal & uninstall**:
+  - Follow the [bundle publishing guide](https://deepseek-harness.github.io/deepseek-harness/develop/basic/publish.html). Keep the stable `id: herdr-workbench` and npm package name `dsh-herdr-workbench` in `bundle/cordis.patch.yml`. DSH resolves the host, client and package exports. Publish `./typert` and `./remote` from one contract. Let the DSH loader own host registrations. Never duplicate them, mutate a framework cache, or point the patch at a generated file.
   - On the host (`src/dsh/service.ts` -> `src/backend/service.ts`), active `@Remote({ mode: "stream" })` handlers (`watch`, `attach`, `screen`) combine the request `signal` with `HerdrBackend`'s disposal `AbortController`, and teardown disposes `ScreenBus` + `HerdrHost` so streams and timers exit immediately on plugin disable/uninstall.
-  - On the client (`src/dsh/client.tsx`), `ctx.remote.$mount(TYPERT_REMOTE)` already attaches its own cleanup effect to `ctx`, `locale.register` is registered once on `ctx`, and `slots.inject` / `slots.register` live on the same `scope` inside `ctx.inject(["remote." + ns], ...)`.
-  - DSH HMR hot-reloads `bundle/dist/client.js`, while Host changes (`bundle/dist/index.js`) require restarting DSH before reloading or uninstalling cleanly.
+  - On the client (`src/dsh/client.tsx`), `ctx.remote.$mount(TYPERT_REMOTE)` attaches its own cleanup effect to `ctx`. The calling scope injects `slots`, `locale`, `remote` and its namespace. Cordis 4.1 uses `remote.herdrWorkbench` and 4.2 normalizes it to `remote:herdrWorkbench`. Tie the API lifetime to the main slot declaration so old views cannot dispatch after withdrawal.
 - **DSH theme token quirks**:
   - `--dsw-radius-panel` is `28px` (outer panels/modals only).
   - `--dsw-alias-bg-overlay` is opaque muddy gray; DSH uses `--dsw-alias-bg-layer-2` for modals and `--dsw-specific-menu` + `backdrop-filter: var(--dsw-menu-backdrop-filter)` for menus/popovers.

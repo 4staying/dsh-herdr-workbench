@@ -32,8 +32,8 @@ test("bundle manifest exports every runtime file the DSH loader requests", async
   ])
     assert.ok(existsSync(join(root, file)), `missing ${file}`);
   const patch = await readFile(join(root, manifest.dsh.bundle.patch), "utf8");
-  assert.match(patch, /name:\s*["']?dsh-herdr-workbench["']?/);
-  assert.match(patch, /id:\s*herdr-workbench/);
+  assert.match(patch, /^\s*name:\s*["']?dsh-herdr-workbench["']?\s*$/m);
+  assert.match(patch, /^\s*-\s+id:\s*herdr-workbench\s*$/m);
 });
 
 test("client bundle is a self-contained lazy CJS factory exporting the plugin", async () => {
@@ -148,4 +148,5 @@ test("host bundle imports cleanly without DSH_INSTALL_DIR using structural Cordi
   assert.ok(desc.methods.some((m: any) => m.method === "screens" && !m.mode));
   assert.ok(desc.methods.some((m: any) => m.method === "attach" && m.mode === "stream"));
   for (const dispose of effects) dispose();
+  assert.deepEqual(rootProps, {}, "the fallback must not install permanent root properties");
 });

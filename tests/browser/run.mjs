@@ -68,6 +68,31 @@ try {
   timer = setTimeout(() => report.reject(Error("Browser regression timed out")), 30000);
   const r = await report.promise;
   assert.ok(!r.error, r.trace?.join(" "));
+  assert.equal(r.keptSibling, true);
+  assert.equal(r.commits, 1);
+  assert.equal(r.launchRequests.length, 1);
+  const [launch] = r.launchRequests;
+  assert.equal(launch.machine, "");
+  assert.equal(launch.cwd, "/fixture/project");
+  assert.equal(launch.follow, false);
+  assert.ok(launch.display.cell.every((n) => n > 0));
+  assert.ok(!("size" in launch) && !("argv" in launch));
+  if (process.env.DSH_NODE_EXECUTABLE && process.env.DSH_INSTALL_DIR) {
+    const { stdout } = await promisify(execFile)(
+      process.env.DSH_NODE_EXECUTABLE,
+      ["--expose-internals", "scripts/test-desktop.ts"],
+      {
+        cwd: repo,
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          HERDR_TEST_LAUNCH: JSON.stringify(launch),
+        },
+        timeout: 20000,
+      },
+    );
+    console.log(stdout.trim());
+  }
   assert.deepEqual(r.grid, {
     deferred: true,
     measured: true,

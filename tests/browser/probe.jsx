@@ -3,10 +3,11 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { TerminalPane, XTERM_CSS, initialTerminalView } from "@probe/surface/TerminalPane.tsx";
 import { Terminal } from "@xterm/xterm";
+import { Workbench } from "@probe/ui/Workbench.tsx";
 import { Settings, defaults, Prompt } from "@probe/ui/Panels.tsx";
 import css from "@probe/ui/workbench.css";
 import { hexOf, colorLuminance } from "@probe/surface/terminal-tools.ts";
-// Results contain CSS colors, counts, geometry and booleans only. All bytes are synthetic.
+// Return synthetic UI measurements and a synthetic launcher request only.
 const style = document.createElement("style");
 style.textContent = css + "\n" + XTERM_CSS;
 document.head.append(style);
@@ -259,6 +260,79 @@ async function gridProbe() {
   result.grid.arrowKeys = arrows.length === 42 && arrows.every((a, i) => a === (i % 2 ? -1 : 1));
   result.grid.history = clean();
 }
+async function launcherProbe() {
+  sessionStorage.setItem("herdr.connected", "true");
+  let commits = 0,
+    streams = 0;
+  const launches = [];
+  const api = {
+    async call(method, r) {
+      if (method === "docGet") return { version: 1, value: { spaces: [] } };
+      if (method === "machines") return { machines: [] };
+      if (method === "installedAgents") return [];
+      if (method === "run") {
+        launches.push(r);
+        return "fixture";
+      }
+      if (method === "docSet") return { version: 1 + ++commits };
+      return {};
+    },
+    async stream(method, _, signal) {
+      return {
+        dispose() {},
+        async *[Symbol.asyncIterator]() {
+          streams++;
+          try {
+            yield method === "watch" ? { seq: 1, docs: true, terminals: [] } : { ready: true };
+            if (!signal.aborted)
+              await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+          } finally {
+            streams--;
+          }
+        },
+      };
+    },
+    async attach() {
+      return { input() {}, detach() {}, resize() {} };
+    },
+  };
+  const styles = () => document.querySelectorAll("style[data-herdr-workbench]");
+  const view = (key) => <Workbench key={key} api={api} />;
+  root.render(
+    <>
+      {view(1)}
+      {view(2)}
+    </>,
+  );
+  await until(() => styles().length === 2 && streams === 4);
+  const second = styles()[1];
+  root.render(
+    <>
+      {null}
+      {view(2)}
+    </>,
+  );
+  await until(() => styles().length === 1 && streams === 2);
+  result.keptSibling = styles()[0] === second;
+  const action = () => host.querySelector(".hd-empty-canvas .hd-primary:enabled");
+  await until(action);
+  action().click();
+  await until(() => host.querySelector("dialog[open] #hd-launch-folder"));
+  const folder = host.querySelector("#hd-launch-folder");
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(
+    folder,
+    "/fixture/project",
+  );
+  folder.dispatchEvent(new Event("input", { bubbles: true }));
+  folder.form.requestSubmit();
+  await until(() => commits && !host.querySelector("dialog[open]"));
+  result.launchRequests = launches;
+  result.commits = commits;
+  root.render(null);
+  await until(() => !styles().length && streams === 0);
+  sessionStorage.removeItem("herdr.connected");
+}
+
 async function run() {
   result.emptyLaunch = initialTerminalView(host, { theme: "paper-light" }, "space");
   await render("soft-dark");
@@ -559,6 +633,7 @@ async function run() {
   switches()[0].click();
   await until(() => !manual());
   result.settings.push(prefs.minimumContrastRatio === undefined, prefs.softenDarkBackgrounds);
+  await launcherProbe();
 }
 run()
   .catch((e) => {

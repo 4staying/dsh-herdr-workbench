@@ -120,8 +120,9 @@ import css from "./workbench.css";
 
 const pendingLocalSaves = new Map<string, unknown>();
 let localSaveTimer: ReturnType<typeof setTimeout> | undefined;
-let localSaveHooked = false;
+
 function flushPersisted() {
+  if (typeof window !== "undefined") window.removeEventListener("pagehide", flushPersisted);
   if (localSaveTimer !== undefined) {
     clearTimeout(localSaveTimer);
     localSaveTimer = undefined;
@@ -146,8 +147,7 @@ function stored<T>(k: string, f: T): T {
 
 function persist(k: string, v: unknown) {
   pendingLocalSaves.set(k, v);
-  if (!localSaveHooked && typeof window !== "undefined") {
-    localSaveHooked = true;
+  if (localSaveTimer === undefined && typeof window !== "undefined") {
     window.addEventListener("pagehide", flushPersisted);
   }
   if (localSaveTimer === undefined) {
@@ -218,21 +218,18 @@ function hasRegionKind(r: ChromeRegion | null, kind: string): boolean {
 }
 
 const WORKBENCH_STYLE_TEXT = css + "\n" + XTERM_CSS;
-const WORKBENCH_STYLE_ID = "hd-workbench-styles";
 const warmSnapshots = new WeakMap<WorkbenchClient, ReturnType<Workspace["exportWarmSnapshot"]>>();
 
 const WorkbenchStyles = React.memo(function WorkbenchStyles() {
   React.useLayoutEffect(() => {
     if (typeof document === "undefined" || !document.head) return;
-    let el = document.getElementById(WORKBENCH_STYLE_ID) as HTMLStyleElement | null;
-    if (!el) {
-      el = document.createElement("style");
-      el.id = WORKBENCH_STYLE_ID;
-      el.textContent = WORKBENCH_STYLE_TEXT;
-      document.head.appendChild(el);
-    } else if (el.textContent !== WORKBENCH_STYLE_TEXT) {
-      el.textContent = WORKBENCH_STYLE_TEXT;
-    }
+    // Own the actual node. An old activation must not remove a newer
+    // workbench's CSS, even if both were mounted in the same document.
+    const el = document.createElement("style");
+    el.dataset.herdrWorkbench = "";
+    el.textContent = WORKBENCH_STYLE_TEXT;
+    document.head.appendChild(el);
+    return () => el.remove();
   }, []);
   if (typeof document !== "undefined" && document.head) return null;
   return <style>{WORKBENCH_STYLE_TEXT}</style>;
@@ -894,6 +891,7 @@ export function Workbench({
   };
 
   React.useEffect(() => {
+    let active = true;
     const shouldResume = sessionStorage.getItem("herdr.connected") === "true";
     if (shouldResume) void w.connect();
     // Display names for agents/pane headers: skip redundant Host RPC when already hydrated
@@ -902,16 +900,16 @@ export function Workbench({
       void (async () => {
         try {
           const value = await api.call("programs", {});
+          if (!active) return;
           if (value?.programs) w.setPrograms(value.programs, value.agents);
           else w.setPrograms(bundledPrograms.programs);
         } catch {
-          try {
-            w.setPrograms(bundledPrograms.programs);
-          } catch {}
+          if (active) w.setPrograms(bundledPrograms.programs);
         }
       })();
     }
     return () => {
+      active = false;
       flushPersisted();
       askPending.current?.(null);
       if (sessionStorage.getItem("herdr.connected") === "true" && w.docs.size > 0) {
@@ -927,6 +925,7 @@ export function Workbench({
         const stream = await api.stream("screen", { id }, life.signal);
         try {
           for await (const r of stream) {
+            if (life.signal.aborted) break;
             if (!("ticket" in r)) continue;
             let ok = true,
               value: any;
@@ -1690,9 +1689,11 @@ export function Workbench({
     token: number;
   } | null>(null);
   const reorderTokenRef = React.useRef(0);
+  const sidebarCleanupRef = React.useRef<(() => void) | null>(null);
   const reorderCleanupRef = React.useRef<(() => void) | null>(null);
   React.useEffect(() => {
     return () => {
+      sidebarCleanupRef.current?.();
       reorderCleanupRef.current?.();
       reorderCleanupRef.current = null;
     };
@@ -1753,16 +1754,23 @@ export function Workbench({
     };
 
     const suppressNextClick = () => {
-      const stopClick = (ev: MouseEvent) => {
+      const release = () => {
         clearTimeout(timer);
+        window.removeEventListener("click", stopClick, true);
+        if (reorderCleanupRef.current === release) reorderCleanupRef.current = null;
+      };
+      const stopClick = (ev: MouseEvent) => {
+        release();
         ev.preventDefault();
         ev.stopPropagation();
       };
-      const timer = setTimeout(() => window.removeEventListener("click", stopClick, true), 60);
+      const timer = setTimeout(release, 60);
+      reorderCleanupRef.current = release;
       window.addEventListener("click", stopClick, { capture: true, once: true });
     };
 
     const cleanup = () => {
+      settled = true;
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -2067,6 +2075,7 @@ export function Workbench({
         e.preventDefault();
         const el = sidebarEl.current;
         if (!el) return;
+        sidebarCleanupRef.current?.();
         const startX = e.clientX;
         const startWidth = el.getBoundingClientRect().width;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -2087,7 +2096,8 @@ export function Workbench({
           latest = startWidth + (ev.clientX - startX);
           if (!dragFrame) dragFrame = requestAnimationFrame(applyPreview);
         };
-        const onUp = () => {
+        const cleanup = () => {
+          sidebarCleanupRef.current = null;
           if (dragFrame) {
             cancelAnimationFrame(dragFrame);
             dragFrame = 0;
@@ -2097,6 +2107,10 @@ export function Workbench({
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
           window.removeEventListener("pointercancel", onUp);
+        };
+        sidebarCleanupRef.current = cleanup;
+        const onUp = () => {
+          cleanup();
           if (latest < 120) setSidebarMode("hidden");
           else setSidebarWidth(latest);
         };

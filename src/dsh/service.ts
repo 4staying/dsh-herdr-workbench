@@ -63,9 +63,8 @@ export function createFallbackTypertRuntime(): TypertRuntime {
         value: { associate: serviceKey, property: "ctx" },
       });
       ctx.reflect.provide(serviceKey, this, (this as any)[kCheck]);
-      if (ctx.root?.reflect?.props && !Object.hasOwn(ctx.root.reflect.props, "invocation")) {
-        ctx.root.accessor("invocation", { get: () => undefined });
-      }
+      // The gateway supplies invocation on its call context. This fallback
+      // owns only this service, never a permanent accessor on the root.
       this.typertRemote = Object.freeze({
         service: this,
         serviceKey,
