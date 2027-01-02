@@ -18,23 +18,43 @@ export function generateAuthToken(): string {
   return randomBytes(24).toString("base64url");
 }
 
-function parseCookies(header: string | undefined): Map<string, string> {
-  const out = new Map<string, string>();
+function parseCookieValues(header: string | undefined, name: string): string[] {
+  const out: string[] = [];
   if (!header) return out;
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) out.set(key, val);
+    if (key === name && val) out.push(val);
   }
   return out;
+}
+
+function normalizeCookiePath(raw?: string): string {
+  if (!raw) return "/";
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    !trimmed.startsWith("/") ||
+    /[\s;\\\x00-\x1f\x7f]/.test(trimmed) ||
+    trimmed.split("/").includes("..")
+  ) {
+    return "/";
+  }
+  const cleaned = trimmed.replace(/\/+$/, "");
+  return cleaned || "/";
 }
 
 function isSecureRequest(req: IncomingMessage): boolean {
   const proto = req.headers["x-forwarded-proto"];
   if (typeof proto === "string" && proto.split(",")[0]?.trim().toLowerCase() === "https") {
     return true;
+  }
+  const forwarded = req.headers.forwarded;
+  if (typeof forwarded === "string") {
+    const first = forwarded.split(",")[0] ?? "";
+    if (/\bproto=https\b/i.test(first)) return true;
   }
   const socket = req.socket as { encrypted?: boolean } | undefined;
   return socket?.encrypted === true;
@@ -97,14 +117,17 @@ export class WebAuth {
   }
 
   revokeFromRequest(req: IncomingMessage): void {
-    const cookies = parseCookies(req.headers.cookie);
-    const id = cookies.get(SESSION_COOKIE_NAME);
-    if (id) this.sessions.delete(id);
+    for (const id of this.getSessionIds(req)) {
+      this.sessions.delete(id);
+    }
+  }
+
+  getSessionIds(req: IncomingMessage): string[] {
+    return parseCookieValues(req.headers.cookie, SESSION_COOKIE_NAME);
   }
 
   getSessionId(req: IncomingMessage): string | undefined {
-    const cookies = parseCookies(req.headers.cookie);
-    return cookies.get(SESSION_COOKIE_NAME);
+    return this.getSessionIds(req)[0];
   }
 
   verifySessionId(sessionId: string | undefined, now = Date.now()): boolean {
@@ -124,7 +147,7 @@ export class WebAuth {
       const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
       if (match && this.verifyToken(match[1])) return true;
     }
-    return this.verifySessionId(this.getSessionId(req), now);
+    return this.getSessionIds(req).some((id) => this.verifySessionId(id, now));
   }
 
   checkOrigin(req: IncomingMessage): boolean {
@@ -145,11 +168,11 @@ export class WebAuth {
     return parsed.host.toLowerCase() === expectedHost.toLowerCase();
   }
 
-  buildSetCookie(sessionId: string, req: IncomingMessage): string {
+  buildSetCookie(sessionId: string, req: IncomingMessage, cookiePath?: string): string {
     const maxAgeSec = Math.max(1, Math.floor(this.ttlMs / 1000));
     const parts = [
       `${SESSION_COOKIE_NAME}=${sessionId}`,
-      "Path=/",
+      `Path=${normalizeCookiePath(cookiePath)}`,
       "HttpOnly",
       "SameSite=Lax",
       `Max-Age=${maxAgeSec}`,
@@ -158,8 +181,14 @@ export class WebAuth {
     return parts.join("; ");
   }
 
-  buildClearCookie(req: IncomingMessage): string {
-    const parts = [`${SESSION_COOKIE_NAME}=`, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
+  buildClearCookie(req: IncomingMessage, cookiePath?: string): string {
+    const parts = [
+      `${SESSION_COOKIE_NAME}=`,
+      `Path=${normalizeCookiePath(cookiePath)}`,
+      "HttpOnly",
+      "SameSite=Lax",
+      "Max-Age=0",
+    ];
     if (isSecureRequest(req)) parts.push("Secure");
     return parts.join("; ");
   }

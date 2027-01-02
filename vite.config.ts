@@ -329,6 +329,7 @@ export function createWebClientBuildConfig(): InlineConfig {
   };
   return {
     root: resolve(ROOT, "src/web"),
+    base: "./",
     configFile: false,
     mode: "production",
     define: {

@@ -20,6 +20,7 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from "./protocol.ts";
+import { resolveWsUrl } from "./url.ts";
 
 export type ConnectionHealth = "connecting" | "online" | "slow" | "reconnecting" | "auth_required";
 
@@ -70,8 +71,7 @@ function getOrCreateClientId(): string {
 }
 
 function defaultWsUrl(): string {
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${location.host}/ws`;
+  return resolveWsUrl();
 }
 
 export interface WsTransportOptions {
@@ -178,6 +178,7 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
   private attempt = 0;
   private nextRetryAt: number | null = null;
   private lastInboundAt: number | null = null;
+  private socketOpenedAt: number | null = null;
   private lastWatchSeq = 0;
   private awaitingEcho: { channelId: number; at: number } | null = null;
   private resumedCount = 0;
@@ -219,7 +220,8 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
       document.addEventListener("visibilitychange", this.onVisibilityBound);
     }
 
-    this.healthTimer = setInterval(() => this.evaluateHealth(), 2500);
+    const healthIntervalMs = Math.min(2500, Math.max(50, Math.floor(this.deadTimeoutMs / 3)));
+    this.healthTimer = setInterval(() => this.evaluateHealth(), healthIntervalMs);
     (this.healthTimer as unknown as { unref?: () => void }).unref?.();
     this.openSocket();
   }
@@ -293,8 +295,21 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
 
   private evaluateHealth(): void {
     if (this.disposed || this.health === "auth_required") return;
-    if (!this.socketWelcomed || !this.ws || this.ws.readyState !== this.wsCtor.OPEN) return;
     const now = Date.now();
+    if (!this.socketWelcomed) {
+      if (this.ws && this.socketOpenedAt !== null) {
+        const handshakeLimit = Math.min(this.deadTimeoutMs, 45_000);
+        if (now - this.socketOpenedAt >= handshakeLimit) {
+          const wedged = this.ws;
+          try {
+            wedged.close(4008, "Handshake timeout");
+          } catch {}
+          this.handleSocketClose(wedged);
+        }
+      }
+      return;
+    }
+    if (!this.ws || this.ws.readyState !== this.wsCtor.OPEN) return;
     const silent = this.lastInboundAt === null ? 0 : now - this.lastInboundAt;
     if (silent >= this.deadTimeoutMs) {
       try {
@@ -333,6 +348,7 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
     }
     ws.binaryType = "arraybuffer";
     this.ws = ws;
+    this.socketOpenedAt = Date.now();
 
     ws.addEventListener("open", () => {
       if (this.ws !== ws || this.disposed) {
@@ -380,6 +396,7 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
     if (this.ws !== ws) return;
     this.ws = null;
     this.socketWelcomed = false;
+    this.socketOpenedAt = null;
     this.awaitingEcho = null;
     this.pingSentAt.clear();
     if (this.keepaliveTimer) {
@@ -650,6 +667,7 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
     const wasResume = this.hasEverWelcomed;
     this.hasEverWelcomed = true;
     this.socketWelcomed = true;
+    this.socketOpenedAt = null;
     this.attempt = 0;
     this.backoffMs = 1000;
     this.nextRetryAt = null;
@@ -1066,6 +1084,7 @@ export class WsWorkbenchTransport implements WorkbenchTransport {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.socketOpenedAt = null;
     this.awaitingEcho = null;
     if (typeof window !== "undefined") {
       window.removeEventListener("online", this.onOnlineBound);

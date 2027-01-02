@@ -1566,3 +1566,40 @@ test("WsWorkbenchTransport re-opens unready attach and auto-resets live attach o
     transport.dispose();
   }
 });
+
+test("WsWorkbenchTransport times out a wedged WebSocket handshake and retries", async () => {
+  const { WsWorkbenchTransport } = await import("../src/web/ws-transport.ts");
+  let instances = 0;
+  let closedWith4008 = false;
+
+  class WedgedWs {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    binaryType = "arraybuffer";
+    constructor(_url: string) {
+      instances++;
+    }
+    addEventListener(_type: string, _fn: (ev?: any) => void) {}
+    send(_data: string | Uint8Array) {}
+    close(code?: number) {
+      if (code === 4008) closedWith4008 = true;
+      this.readyState = 3;
+    }
+  }
+
+  const transport = new WsWorkbenchTransport({
+    url: "ws://mock.local/ws",
+    clientId: "mock_wedged_01",
+    deadTimeoutMs: 120,
+    WebSocketImpl: WedgedWs as unknown as typeof globalThis.WebSocket,
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(closedWith4008, true);
+    assert.equal(transport.getSnapshot().health, "reconnecting");
+    assert.ok(instances >= 1);
+  } finally {
+    transport.dispose();
+  }
+});

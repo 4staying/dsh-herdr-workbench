@@ -13,6 +13,7 @@ Usage:
 Options:
   --host <addr>           Bind address (default: ${DEFAULT_WEB_CONFIG.host})
   --port <num>            Port (default: ${DEFAULT_WEB_CONFIG.port})
+  --base-path <prefix>    Optional subpath prefix (or env HERDR_WEB_BASE_PATH)
   --token <secret>        Auth token (or env HERDR_WEB_TOKEN; random if omitted)
   --hc-path <path>        Explicit herdr-core (hc) binary path
   --static-dir <dir>      Built web assets directory (default: ./dist-web)
@@ -59,6 +60,7 @@ export function parseWebCliArgs(
     port: env.HERDR_WEB_PORT
       ? parseIntFlag("HERDR_WEB_PORT", env.HERDR_WEB_PORT, 0, 65535)
       : DEFAULT_WEB_CONFIG.port,
+    basePath: env.HERDR_WEB_BASE_PATH || undefined,
     token: env.HERDR_WEB_TOKEN || undefined,
     hcPath: env.HERDR_WEB_HC_PATH || undefined,
   };
@@ -76,6 +78,8 @@ export function parseWebCliArgs(
       opts.host = requireStringFlag("--host", argv[++i]);
     } else if (arg === "--port") {
       opts.port = parseIntFlag("--port", argv[++i], 0, 65535);
+    } else if (arg === "--base-path") {
+      opts.basePath = requireStringFlag("--base-path", argv[++i]);
     } else if (arg === "--token") {
       opts.token = requireStringFlag("--token", argv[++i]);
     } else if (arg === "--hc-path") {

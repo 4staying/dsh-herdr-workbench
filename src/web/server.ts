@@ -19,6 +19,7 @@ import { SessionHub, type ClientSession, type SocketSink } from "./session-hub.t
 export interface WebServerOptions extends WebAuthOptions {
   host?: string;
   port?: number;
+  basePath?: string;
   staticDir?: string;
   backend?: WorkbenchBackend;
   backendOptions?: BackendOptions;
@@ -123,9 +124,65 @@ function isHashedAsset(relPath: string): boolean {
   );
 }
 
+function normalizeBasePath(raw?: string): string {
+  if (!raw) return "";
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/") return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function stripBasePath(pathname: string, basePath: string): string {
+  if (!basePath) return pathname;
+  if (pathname === basePath) return "/";
+  if (pathname.startsWith(basePath + "/")) return pathname.slice(basePath.length);
+  return pathname;
+}
+
+type ApiEndpoint = "/api/health" | "/api/session" | "/api/auth" | "/api/logout";
+
+function parseRequestUrl(rawUrl: string): URL {
+  return new URL(rawUrl.replace(/^\/+/, "/"), "http://localhost");
+}
+
+function normalizeHeaderPrefix(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const first = raw.split(",")[0]?.trim();
+  if (
+    !first ||
+    !first.startsWith("/") ||
+    /[\s;\\\x00-\x1f\x7f]/.test(first) ||
+    first.split("/").includes("..")
+  ) {
+    return undefined;
+  }
+  const cleaned = first.replace(/\/+$/, "");
+  return cleaned || undefined;
+}
+
+function resolveCookiePath(
+  rawPathname: string,
+  endpoint: "/api/auth" | "/api/logout",
+  basePath: string,
+  req: IncomingMessage,
+): string {
+  if (rawPathname.endsWith(endpoint) && rawPathname.length > endpoint.length) {
+    return rawPathname.slice(0, rawPathname.length - endpoint.length);
+  }
+  if (basePath) return basePath;
+  return normalizeHeaderPrefix(req.headers["x-forwarded-prefix"]) ?? "/";
+}
+
+function matchApiEndpoint(pathname: string): ApiEndpoint | null {
+  for (const endpoint of ["/api/health", "/api/session", "/api/auth", "/api/logout"] as const) {
+    if (pathname === endpoint || pathname.endsWith(endpoint)) return endpoint;
+  }
+  return null;
+}
+
 export async function startWebServer(options: WebServerOptions = {}): Promise<RunningWebServer> {
   const host = options.host ?? DEFAULT_WEB_CONFIG.host;
   const requestedPort = options.port ?? DEFAULT_WEB_CONFIG.port;
+  const basePath = normalizeBasePath(options.basePath);
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const staticDir = options.staticDir
     ? resolve(options.staticDir)
@@ -172,20 +229,53 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
   const handleHttp = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
     const rawUrl = req.url ?? "/";
-    let pathname = "/";
+    const rawPathOnly = rawUrl.split("?", 1)[0] ?? "/";
+    let rawDecoded: string;
     try {
-      pathname = new URL(rawUrl, "http://localhost").pathname;
+      rawDecoded = decodeURIComponent(rawPathOnly);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad Request");
+      return;
+    }
+    if (rawDecoded.split(/[\\/]/).includes("..")) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
+      return;
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = parseRequestUrl(rawUrl);
     } catch {
       sendJson(res, 400, { error: "Bad URL" });
       return;
     }
+    const rawPathname = parsedUrl.pathname;
+    const pathname = stripBasePath(rawPathname, basePath);
 
-    if (pathname === "/api/health" && method === "GET") {
+    if (method === "OPTIONS") {
+      res.writeHead(204, {
+        "Cache-Control": "no-store",
+        Allow: "GET, HEAD, POST, OPTIONS",
+      });
+      res.end();
+      return;
+    }
+
+    // Quietly accept bastion/proxy-injected RUM beacons instead of logging noisy 405s.
+    if (method === "POST" && (pathname === "/rum" || pathname.endsWith("/rum"))) {
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+
+    const apiEndpoint = matchApiEndpoint(pathname);
+    if (apiEndpoint === "/api/health" && method === "GET") {
       sendJson(res, 200, { ok: true, time: Date.now() });
       return;
     }
 
-    if (pathname === "/api/session" && method === "GET") {
+    if (apiEndpoint === "/api/session" && method === "GET") {
       const authenticated = auth.isAuthenticated(req);
       sendJson(res, 200, {
         authenticated,
@@ -194,7 +284,7 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       return;
     }
 
-    if (pathname === "/api/auth" && method === "POST") {
+    if (apiEndpoint === "/api/auth" && method === "POST") {
       if (!auth.checkOrigin(req)) {
         sendJson(res, 403, { error: "Origin not allowed" });
         return;
@@ -206,17 +296,24 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
         return;
       }
       const sessionId = auth.createSession();
-      sendJson(res, 200, { ok: true }, { "Set-Cookie": auth.buildSetCookie(sessionId, req) });
+      const cookiePath = resolveCookiePath(rawPathname, "/api/auth", basePath, req);
+      sendJson(
+        res,
+        200,
+        { ok: true },
+        { "Set-Cookie": auth.buildSetCookie(sessionId, req, cookiePath) },
+      );
       return;
     }
 
-    if (pathname === "/api/logout" && method === "POST") {
+    if (apiEndpoint === "/api/logout" && method === "POST") {
       auth.revokeFromRequest(req);
-      sendJson(res, 200, { ok: true }, { "Set-Cookie": auth.buildClearCookie(req) });
+      const cookiePath = resolveCookiePath(rawPathname, "/api/logout", basePath, req);
+      sendJson(res, 200, { ok: true }, { "Set-Cookie": auth.buildClearCookie(req, cookiePath) });
       return;
     }
 
-    if (pathname.startsWith("/api/")) {
+    if (pathname.startsWith("/api/") || pathname.includes("/api/")) {
       sendJson(res, 404, { error: "Not found" });
       return;
     }
@@ -236,6 +333,11 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
       return;
     }
     const rel = decoded.replace(/^\/+/, "");
+    if (rel.split(/[\\/]/).includes("..")) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
+      return;
+    }
     const candidate = resolve(staticDir, rel);
     const isInside =
       candidate === staticDir ||
@@ -251,8 +353,45 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
     let fileRel = rel;
     let info = await stat(filePath).catch(() => null);
     if (!info || !info.isFile()) {
+      // Support unstripped subpath proxies forwarding /<prefix>/assets/...
+      const assetsMarker = rel.lastIndexOf("/assets/");
+      if (assetsMarker >= 0) {
+        const assetRel = rel.slice(assetsMarker + 1);
+        const assetCandidate = resolve(staticDir, assetRel);
+        const assetInside =
+          assetCandidate === staticDir ||
+          assetCandidate.startsWith(staticDir + "/") ||
+          assetCandidate.startsWith(staticDir + "\\");
+        if (assetInside) {
+          const assetInfo = await stat(assetCandidate).catch(() => null);
+          if (assetInfo?.isFile()) {
+            filePath = assetCandidate;
+            fileRel = assetRel;
+            info = assetInfo;
+          }
+        }
+      }
+    }
+    if (!info || !info.isFile()) {
       // SPA fallback only for extension-less routes.
       if (!extname(rel)) {
+        if (rawPathname !== "/" && !rawPathname.endsWith("/")) {
+          const lastSegment = rawPathname.slice(rawPathname.lastIndexOf("/") + 1);
+          if (
+            lastSegment &&
+            lastSegment !== "." &&
+            lastSegment !== ".." &&
+            !lastSegment.includes(":") &&
+            !lastSegment.includes("\\")
+          ) {
+            res.writeHead(302, {
+              Location: `${lastSegment}/${parsedUrl.search}`,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return;
+          }
+        }
         filePath = join(staticDir, "index.html");
         fileRel = "index.html";
         info = await stat(filePath).catch(() => null);
@@ -317,13 +456,13 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
     socket.on("error", () => {});
     let pathname = "/";
     try {
-      pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+      pathname = stripBasePath(parseRequestUrl(req.url ?? "/").pathname, basePath);
     } catch {
       socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
       socket.destroy();
       return;
     }
-    if (pathname !== "/ws") {
+    if (pathname !== "/ws" && !pathname.endsWith("/ws")) {
       socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
       socket.destroy();
       return;
@@ -475,7 +614,7 @@ export async function startWebServer(options: WebServerOptions = {}): Promise<Ru
         : host.includes(":")
           ? `[${host}]`
           : host;
-  const url = `http://${displayHost}:${actualPort}/`;
+  const url = `http://${displayHost}:${actualPort}${basePath}/`;
   const authUrl = `${url}#token=${auth.token}`;
 
   let closed = false;

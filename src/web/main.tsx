@@ -4,6 +4,7 @@ import { createWorkbenchClient } from "../adapters/index.ts";
 import { Workbench, en, zh, type MessageKey } from "../frontend/index.ts";
 import type { HostEnvironment } from "../protocol/index.ts";
 import { WsWorkbenchTransport, type ConnectionSnapshot } from "./ws-transport.ts";
+import { resolveApiUrl } from "./url.ts";
 import webCss from "./web.css";
 
 const WEB_STYLE_ID = "hw-web-styles";
@@ -50,7 +51,10 @@ function extractHashToken(): string | null {
 
 async function fetchSessionAuth(): Promise<boolean | null> {
   try {
-    const res = await fetch("/api/session", { credentials: "same-origin", cache: "no-store" });
+    const res = await fetch(resolveApiUrl("api/session"), {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
     if (res.status === 401) return false;
     if (!res.ok) return null; // 502/504/proxy blip: never log user out.
     const data = (await res.json()) as { authenticated?: boolean };
@@ -62,7 +66,7 @@ async function fetchSessionAuth(): Promise<boolean | null> {
 
 async function loginWithToken(token: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    const res = await fetch("/api/auth", {
+    const res = await fetch(resolveApiUrl("api/auth"), {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -165,7 +169,7 @@ function AuthenticatedWorkbench({ onLogout }: { onLogout: () => void }) {
 
   const handleLogout = React.useCallback(async () => {
     try {
-      await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+      await fetch(resolveApiUrl("api/logout"), { method: "POST", credentials: "same-origin" });
     } catch {}
     onLogout();
   }, [onLogout]);
@@ -257,6 +261,8 @@ function App() {
     }
   };
 
+  const handleLogout = React.useCallback(() => setPhase("login"), []);
+
   if (phase === "checking") {
     return (
       <div className="hw-gate">
@@ -297,8 +303,6 @@ function App() {
       </div>
     );
   }
-
-  const handleLogout = React.useCallback(() => setPhase("login"), []);
 
   return <AuthenticatedWorkbench onLogout={handleLogout} />;
 }

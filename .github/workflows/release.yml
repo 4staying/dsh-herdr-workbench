@@ -97,6 +97,9 @@ jobs:
           done
           curl -fsS http://127.0.0.1:18787/api/health | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:18787/ | grep -qi 'Herdr Workbench'
+          curl -fsS http://127.0.0.1:18787/ | grep -q '\./assets/'
+          curl -fsS http://127.0.0.1:18787/proxy/48698/api/health | grep -q '"ok":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18787/proxy/48698/rum)" = "204"
           echo "Standalone web archive smoke test passed."
 
       - name: Upload workflow artifacts
