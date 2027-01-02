@@ -567,20 +567,19 @@ export class Workspace {
         }
         this.phase = "lost";
         this.report(e);
-        if (failures > 6) {
-          this.phase = "lost";
-          break;
-        }
+        // Keep retrying with bounded exponential backoff + jitter so transient
+        // cross-border drops never strand the workspace.
+        const jittered = Math.round(delay * (0.75 + Math.random() * 0.5));
         await new Promise<void>((r) => {
           const done = () => {
             clearTimeout(t);
             sig.removeEventListener("abort", done);
             r();
           };
-          const t = setTimeout(done, delay);
+          const t = setTimeout(done, jittered);
           sig.addEventListener("abort", done, { once: true });
         });
-        delay = Math.min(10000, delay * 2);
+        delay = Math.min(30000, delay * 2);
       }
     }
     if (sig.aborted) return;

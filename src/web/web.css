@@ -1,0 +1,169 @@
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #181b21;
+  color: #e6ebf2;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+
+.hw-gate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  box-sizing: border-box;
+  background: radial-gradient(circle at 20% 20%, #232936 0%, #14171d 65%);
+}
+
+.hw-card {
+  width: 100%;
+  max-width: 390px;
+  padding: 28px;
+  border-radius: 16px;
+  background: rgba(28, 32, 40, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.38);
+  box-sizing: border-box;
+}
+
+.hw-card h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.hw-card p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #9aa5b5;
+}
+
+.hw-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hw-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: #12151a;
+  color: #eef2f7;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.hw-input:focus {
+  border-color: #4f86f7;
+  box-shadow: 0 0 0 3px rgba(79, 134, 247, 0.2);
+}
+
+.hw-btn {
+  padding: 10px 14px;
+  border: none;
+  border-radius: 8px;
+  background: #4176e6;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hw-btn:hover:not(:disabled) {
+  background: #3566d0;
+}
+
+.hw-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.hw-error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fecaca;
+  font-size: 12px;
+}
+
+.hw-net-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.hw-net-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.hw-net-online {
+  background: var(--success-soft, rgba(34, 197, 94, 0.14));
+  border-color: color-mix(in srgb, var(--success, #22c55e) 32%, transparent);
+  color: color-mix(in srgb, var(--success, #16a34a) 88%, var(--text, #0f1115));
+}
+.hw-net-online .hw-net-dot {
+  background: var(--success, #22c55e);
+}
+
+.hw-net-slow {
+  background: var(--warn-soft, rgba(245, 158, 11, 0.14));
+  border-color: color-mix(in srgb, var(--warn, #f59e0b) 36%, transparent);
+  color: color-mix(in srgb, var(--warn, #d97706) 86%, var(--text, #0f1115));
+}
+.hw-net-slow .hw-net-dot {
+  background: var(--warn, #f59e0b);
+}
+
+.hw-net-reconnecting,
+.hw-net-connecting {
+  background: color-mix(in srgb, var(--danger, #ea580c) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger, #ea580c) 34%, transparent);
+  color: color-mix(in srgb, var(--danger, #ea580c) 88%, var(--text, #0f1115));
+}
+.hw-net-reconnecting .hw-net-dot,
+.hw-net-connecting .hw-net-dot {
+  background: var(--danger, #ea580c);
+}
+
+.hw-net-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.28));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, inherit);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hw-net-btn:hover {
+  background: var(--bg-hover, rgba(148, 163, 184, 0.14));
+  color: var(--text, inherit);
+}

@@ -267,12 +267,19 @@ export class AdaptivePtyScrollPacer {
     if (this.inFlightSince === null) return;
     const sample = now - this.inFlightSince;
     this.inFlightSince = null;
-    // Ignore unrelated output arriving long after a silent boundary scroll.
-    if (sample < 0 || sample > 1200) return;
+    // Ignore unrelated output arriving long after a silent boundary scroll,
+    // while still capturing genuine 2s-10s cross-border RTT samples.
+    if (sample < 0 || sample > 15000) return;
     const clamped = Math.max(4, sample);
     // Recover quickly when a slow link becomes fast again, and ramp smoothly when slowing down.
     const alpha = clamped < this.smoothedRttMs ? 0.5 : 0.35;
     this.smoothedRttMs = this.smoothedRttMs * (1 - alpha) + clamped * alpha;
+  }
+
+  /** Feed an externally measured transport RTT (e.g. WebSocket ping/pong) with no 1.2s cap. */
+  setExternalRtt(rttMs: number) {
+    if (!Number.isFinite(rttMs) || rttMs <= 0) return;
+    this.smoothedRttMs = Math.max(4, rttMs);
   }
 
   /** Clear stale in-flight tracking when a scroll produced no output (e.g. already at top/bottom). */

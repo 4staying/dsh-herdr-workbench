@@ -110,3 +110,21 @@ test("generated protocol-spec.json matches exportProtocolSpec() from src/protoco
   const onDisk = JSON.parse(fs.readFileSync(generatedPath, "utf8"));
   assert.deepEqual(onDisk, exportProtocolSpec());
 });
+
+test("src/web standalone web layer stays isolated from src/dsh and bundle", () => {
+  const violations = checkLayer(
+    "web",
+    new Set([
+      "src/web",
+      "src/protocol",
+      "src/backend",
+      "src/adapters",
+      "src/frontend",
+      "node",
+      "react",
+      "pkg:react-dom/client",
+      "pkg:ws",
+    ]),
+  );
+  assert.deepEqual(violations, []);
+});

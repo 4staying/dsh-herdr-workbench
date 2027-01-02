@@ -1,4 +1,4 @@
-name: Build & Release DSH Plugin
+name: Build & Release (GitHub Only)
 
 on:
   release:
@@ -7,10 +7,9 @@ on:
 
 permissions:
   contents: write
-  id-token: write
 
 jobs:
-  build-plugin:
+  build-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -20,7 +19,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
+          cache: "npm"
 
       - name: Install dependencies
         run: npm ci
@@ -48,8 +47,10 @@ jobs:
             exit 1
           fi
 
-      - name: Build plugin bundle (Vite)
-        run: npm run build
+      - name: Build plugin bundle & standalone web app (Vite)
+        run: |
+          npm run build
+          npm run build:web
 
       - name: Typecheck
         run: npm run typecheck
@@ -60,18 +61,48 @@ jobs:
           for f in bundle/dist/*.js; do
             node --check "$f"
           done
+          node --check dist-web/server.js
 
-      - name: Pack DSH plugin tarball and bundle zip
+      - name: Pack DSH plugin tarball, bundle zip, and standalone web archives
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           mkdir -p release-assets
           (cd bundle && npm pack --pack-destination ../release-assets)
-          (cd bundle && zip -r ../release-assets/dsh-herdr-workbench-bundle.zip .)
+          (cd bundle && zip -rq ../release-assets/dsh-herdr-workbench-bundle.zip .)
+          VERSION="${TAG#v}"
+          if [[ -n "$VERSION" ]]; then
+            WEB_RELEASE_VERSION="$VERSION" node scripts/pack-web.ts
+          else
+            node scripts/pack-web.ts
+          fi
           ls -lh release-assets
+
+      - name: Smoke-test extracted standalone web archive (zero npm install)
+        run: |
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          ARCHIVE="$(ls release-assets/dsh-herdr-workbench-web-v*.tar.gz | head -n 1)"
+          tar -xzf "$ARCHIVE" -C "$SMOKE_DIR"
+          APP_DIR="$(find "$SMOKE_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          node "$APP_DIR/server.js" --help > /dev/null
+          node "$APP_DIR/server.js" --host 127.0.0.1 --port 18787 --token smoke-test-token > "$SMOKE_DIR/server.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$SMOKE_DIR"' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18787/api/health > /dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:18787/api/health | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:18787/ | grep -qi 'Herdr Workbench'
+          echo "Standalone web archive smoke test passed."
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-herdr-workbench-bundle
+          name: dsh-herdr-workbench-release-assets
           path: release-assets/*
 
       - name: Upload assets to GitHub Release
@@ -81,10 +112,22 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" release-assets/* --clobber
 
-      - name: Publish package to npm (Trusted Publishing)
-        # v0.5.9 ships on GitHub only. Keep explicit main dispatch available for later.
-        if: >-
-          (github.event_name == 'release' && github.event.release.tag_name != 'v0.5.9') ||
-          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-        working-directory: bundle
-        run: npm publish --access public --provenance
+      - name: Write standalone web usage summary
+        run: |
+          {
+            echo "### Release Artifacts (GitHub Only — npm.js publish disabled)"
+            echo ""
+            echo "- DSH Plugin: \`dsh-herdr-workbench-*.tgz\`, \`dsh-herdr-workbench-bundle.zip\`"
+            echo "- Standalone Web (zero-install, Node >= 22): \`dsh-herdr-workbench-web-v*.tar.gz\`, \`dsh-herdr-workbench-web-v*.zip\`, \`*.SHA256SUMS.txt\`"
+            echo ""
+            echo "#### Quick Start (Standalone Web)"
+            echo '```sh'
+            echo "tar -xzf dsh-herdr-workbench-web-v*.tar.gz"
+            echo "cd dsh-herdr-workbench-web-v*"
+            echo "node server.js   # or: npm start"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # npm.js publishing is intentionally paused for now (GitHub Releases only).
+      # To re-enable later, restore `id-token: write` permission, `registry-url`
+      # on setup-node, and the `npm publish --access public --provenance` step.

@@ -431,6 +431,19 @@ export const en = {
   mobileFloatTheme: "Theme",
   mobileFloatFind: "Find",
   mobileFloatCurrentPane: "Active terminal",
+
+  // Standalone Web auth & high-latency connection status
+  webAuthPrompt: "Enter the access token printed by the server to open your workbench.",
+  webAuthPlaceholder: "Access token",
+  webAuthSubmit: "Sign in",
+  webAuthInvalid: "Invalid access token.",
+  webNetOnline: "Online",
+  webNetSlowRtt: "High latency · {rtt}",
+  webNetSlowWaiting: "Waiting · {sec}s",
+  webNetEchoWait: "Awaiting echo · {rtt}",
+  webNetReconnecting: "Reconnecting ({attempt}) · {sec}s",
+  webReconnectNow: "Reconnect",
+  webLogout: "Sign out",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -842,6 +855,18 @@ export const zh: Record<MessageKey, string> = {
   mobileFloatTheme: "主题",
   mobileFloatFind: "查找",
   mobileFloatCurrentPane: "当前终端",
+
+  webAuthPrompt: "请输入服务端启动时打印的访问 Token 以进入工作台。",
+  webAuthPlaceholder: "访问 Token",
+  webAuthSubmit: "登录",
+  webAuthInvalid: "访问 Token 无效。",
+  webNetOnline: "在线",
+  webNetSlowRtt: "高延迟 · {rtt}",
+  webNetSlowWaiting: "等待响应 · {sec}s",
+  webNetEchoWait: "等待回显 · {rtt}",
+  webNetReconnecting: "重连中 ({attempt}) · {sec}s",
+  webReconnectNow: "立即重连",
+  webLogout: "退出",
 };
 
 export type Translator = (key: MessageKey, params?: Record<string, string | number>) => string;

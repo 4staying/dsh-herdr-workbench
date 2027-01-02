@@ -9,6 +9,7 @@ export class Attachment {
   private ended = false;
   private size: { cols: number; rows: number };
   private active = false;
+  private shown = true;
   private fitting = false;
   private reclaimAfterFit = false;
   private reported?: SurfaceDisplay;
@@ -74,6 +75,7 @@ export class Attachment {
       if (start.cols !== this.size.cols || start.rows !== this.size.rows)
         ch.resize(this.size.cols, this.size.rows);
       ch.focus?.(this.active);
+      ch.visible?.(this.shown);
       sink.ready();
     } catch (e) {
       finish({ kind: "lost", message: e instanceof Error ? e.message : String(e) });
@@ -126,6 +128,14 @@ export class Attachment {
       if (active) this.reclaimSize();
       this.channel!.focus?.(active);
     }
+  }
+  visible(shown: boolean) {
+    if (this.shown === shown) return;
+    this.shown = shown;
+    if (this.ready) this.channel?.visible?.(shown);
+  }
+  getRttMs(): number | undefined {
+    return this.ready ? this.channel?.getRttMs?.() : undefined;
   }
   /** A second viewer can resize the shared PTY without changing our DOM. */
   reclaimSize() {

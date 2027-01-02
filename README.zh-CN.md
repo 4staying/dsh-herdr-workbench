@@ -44,6 +44,18 @@
 1. 点击左侧栏的插件入口打开页面（首次打开不会主动连接任何机器）。
 2. 点击 **连接现有 core**，工作台会接回当前 `herdr-core` 中的全部机器、空间与终端。
 
+### 独立网页版（GitHub Release 下载，脱离 DSH 运行）
+
+每次 GitHub Release 会额外附带 **免安装依赖的独立网页包**（`dsh-herdr-workbench-web-v*.tar.gz` / `.zip`，需要 Node.js `>= 22`），专为堡垒机、可信隧道及跨国 2s–10s 高延迟抖动链路优化（当前仅发布到 GitHub Release，暂不上 npm.js）：
+
+```sh
+tar -xzf dsh-herdr-workbench-web-v*.tar.gz
+cd dsh-herdr-workbench-web-v*
+node server.js   # 默认监听 127.0.0.1:8787，启动时打印一次性 #token=... 快捷登录链接
+```
+
+也可以固定 Token：`HERDR_WEB_TOKEN="your-secret" node server.js --host 127.0.0.1 --port 8787`，再通过你的可信隧道转发 `127.0.0.1:8787`。更多参数（`--grace-ms`、`--rpc-timeout-ms`、`--keepalive-ms`、`--dead-timeout-ms`、`--history-lines` 等）见压缩包内 `README.md` 或运行 `node server.js --help`。
+
 ---
 
 ## 日常使用指南

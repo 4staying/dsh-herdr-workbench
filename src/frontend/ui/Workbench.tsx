@@ -392,10 +392,12 @@ export function Workbench({
   api,
   t: rawT,
   host,
+  headerExtra,
 }: {
   api: WorkbenchClient;
   t?: ((s: string, params?: Record<string, unknown>) => string) | Translator;
   host?: Partial<HostEnvironment>;
+  headerExtra?: React.ReactNode;
 }) {
   const hostEnv = React.useMemo(() => resolveHostEnv(host), [host]);
   const t = React.useMemo(
@@ -2644,6 +2646,7 @@ export function Workbench({
               >
                 <IconGear size={15} />
               </button>
+              {headerExtra}
             </div>
           </header>
           {w.error && (

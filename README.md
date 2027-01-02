@@ -44,6 +44,18 @@ No clone or build step is needed. For local development, choose this repository'
 1. Click the plugin in the sidebar (opening it for the first time does not automatically connect to any machine).
 2. Click **Connect to core** to reattach all machines, Spaces, and terminals from your existing `herdr-core`.
 
+### Standalone Web (GitHub Releases, no DSH required)
+
+Each GitHub Release also attaches a **zero-install standalone Web package** (`dsh-herdr-workbench-web-v*.tar.gz` / `.zip`, Node.js `>= 22`) optimized for bastion hosts, trusted tunnels, and high-latency cross-border links (2s–10s RTT + jitter):
+
+```sh
+tar -xzf dsh-herdr-workbench-web-v*.tar.gz
+cd dsh-herdr-workbench-web-v*
+node server.js   # prints a one-time quick-login URL (#token=...) on 127.0.0.1:8787
+```
+
+Or run `HERDR_WEB_TOKEN="your-secret" node server.js --host 127.0.0.1 --port 8787` and forward `127.0.0.1:8787` through your tunnel. See `README.md` inside the archive or run `node server.js --help` for tuning flags (`--grace-ms`, `--rpc-timeout-ms`, `--keepalive-ms`, `--dead-timeout-ms`, `--history-lines`).
+
 ---
 
 ## Daily Usage

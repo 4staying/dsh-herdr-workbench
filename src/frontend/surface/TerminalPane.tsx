@@ -257,6 +257,14 @@ function TerminalView(props: TerminalPaneProps) {
   const [attempt, retry] = React.useReducer((n) => n + 1, 0),
     [phase, setPhase] = React.useState<"connecting" | "ready" | "lost" | "exited">("connecting"),
     [endDetail, setEndDetail] = React.useState<{ message?: string; code?: number }>({});
+  const lastAutoResetAt = React.useRef(0);
+  const pendingResetRef = React.useRef(false);
+  const autoResetTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => {
+    return () => {
+      if (autoResetTimer.current !== undefined) clearTimeout(autoResetTimer.current);
+    };
+  }, []);
   const [loaderMounted, setLoaderMounted] = React.useState(true);
   React.useEffect(() => {
     if (phase === "connecting") {
@@ -628,6 +636,7 @@ function TerminalView(props: TerminalPaneProps) {
         viewed = looking;
         p.onViewed?.(address, looking);
       }
+      session.visible(p.visible !== false && !document.hidden);
       session.focus(showing && p.focused !== false && document.activeElement === term.textarea);
     }
     function scheduleView() {
@@ -746,6 +755,12 @@ function TerminalView(props: TerminalPaneProps) {
     document.addEventListener(
       "visibilitychange",
       () => {
+        if (!document.hidden && latest.current.visible !== false && pendingResetRef.current) {
+          pendingResetRef.current = false;
+          lastAutoResetAt.current = Date.now();
+          retry();
+          return;
+        }
         if (!document.hidden) {
           measure();
           session.facts();
@@ -1163,6 +1178,8 @@ function TerminalView(props: TerminalPaneProps) {
         e.stopImmediatePropagation();
         stopInertia();
         updatePointerCell(e.clientX, e.clientY);
+        const extRtt = session.getRttMs?.();
+        if (extRtt !== undefined) ptyPacer.setExternalRtt(extRtt);
         if (
           ptyPacer.pushPixels(deltaPx, rowH, scrollSpeedSetting(), "wheel", performance.now(), {
             deltaMode: e.deltaMode,
@@ -1252,6 +1269,8 @@ function TerminalView(props: TerminalPaneProps) {
             captureScroll();
           }
         } else if (session.ready) {
+          const extRtt = session.getRttMs?.();
+          if (extRtt !== undefined) ptyPacer.setExternalRtt(extRtt);
           if (
             ptyPacer.pushPixels(deltaY, rowH, speed, "touch", now, {
               target: ptyWheelTarget(),
@@ -1336,6 +1355,28 @@ function TerminalView(props: TerminalPaneProps) {
         scheduleMeasure();
         const applyEnd = () => {
           if (dom.signal.aborted) return;
+          if (event.reset) {
+            // Replay buffer rotated during a long disconnect/hidden window.
+            // If this pane is currently hidden, defer re-attach until visible
+            // so background tabs consume zero cross-border bandwidth.
+            setPhase("connecting");
+            setEndDetail({ message: event.message });
+            setActivity("");
+            if (latest.current.visible === false || document.hidden) {
+              pendingResetRef.current = true;
+              return;
+            }
+            const waitMs = Math.max(0, 1500 - (Date.now() - lastAutoResetAt.current));
+            if (autoResetTimer.current !== undefined) clearTimeout(autoResetTimer.current);
+            autoResetTimer.current = setTimeout(() => {
+              autoResetTimer.current = undefined;
+              if (!dom.signal.aborted) {
+                lastAutoResetAt.current = Date.now();
+                retry();
+              }
+            }, waitMs);
+            return;
+          }
           setPhase(event.kind);
           setEndDetail({ message: event.message, code: event.code });
           setActivity("");
@@ -1360,6 +1401,7 @@ function TerminalView(props: TerminalPaneProps) {
         clearTimeout(resizeTimer);
         resizeTimer = undefined;
       }
+      pendingResetRef.current = false;
       stopAllScroll();
       unregister?.();
       if (viewed) latest.current.onViewed?.(address, false);
@@ -1383,6 +1425,12 @@ function TerminalView(props: TerminalPaneProps) {
     prevVisible.current = isVisible;
     if (!r) return;
     if (becameVisible) {
+      if (pendingResetRef.current) {
+        pendingResetRef.current = false;
+        lastAutoResetAt.current = Date.now();
+        retry();
+        return;
+      }
       r.measure();
       r.syncColors();
       const flushed = r.flushHidden();

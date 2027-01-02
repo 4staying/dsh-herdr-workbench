@@ -8,6 +8,8 @@ node_modules/
 # without running `npm run build`, comment out the two `bundle/` lines below.
 bundle/dist/
 bundle/licenses/
+dist-web/
+release-assets/
 src/generated/
 *.tsbuildinfo
 *.tgz

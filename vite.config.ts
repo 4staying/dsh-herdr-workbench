@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { chmod, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { resolve } from "node:path";
 import { transform as transformCss } from "lightningcss";
@@ -9,6 +10,7 @@ import { exportProtocolSpec } from "./src/protocol/spec.ts";
 
 const ROOT = resolve(import.meta.dirname);
 const DIST_DIR = resolve(ROOT, "bundle/dist");
+const WEB_DIST_DIR = resolve(ROOT, "dist-web");
 
 const NODE_EXTERNALS: (string | RegExp)[] = [
   ...builtinModules,
@@ -321,9 +323,111 @@ export function createClientBuildConfig(): InlineConfig {
   };
 }
 
+export function createWebClientBuildConfig(): InlineConfig {
+  const bundlePkg = JSON.parse(readFileSync(resolve(ROOT, "bundle/package.json"), "utf8")) as {
+    version: string;
+  };
+  return {
+    root: resolve(ROOT, "src/web"),
+    configFile: false,
+    mode: "production",
+    define: {
+      __HERDR_WEB_VERSION__: JSON.stringify(bundlePkg.version),
+    },
+    plugins: [inlineClientAssetsPlugin()],
+    oxc: {
+      target: "chrome128",
+      jsx: {
+        runtime: "classic",
+      },
+    },
+    build: {
+      outDir: WEB_DIST_DIR,
+      emptyOutDir: true,
+      target: "chrome128",
+      minify: "oxc",
+      cssCodeSplit: false,
+      assetsInlineLimit: 1024 * 1024,
+      chunkSizeWarningLimit: 1024,
+      sourcemap: false,
+      reportCompressedSize: true,
+      rolldownOptions: {
+        output: {
+          entryFileNames: "assets/[name]-[hash].js",
+          chunkFileNames: "assets/[name]-[hash].js",
+          assetFileNames: "assets/[name]-[hash][extname]",
+        },
+      },
+    },
+    server: {
+      port: 5173,
+      proxy: {
+        "/api": "http://127.0.0.1:8787",
+        "/ws": {
+          target: "ws://127.0.0.1:8787",
+          ws: true,
+        },
+      },
+    },
+  };
+}
+
+export function createWebServerBuildConfig(): InlineConfig {
+  return {
+    root: ROOT,
+    configFile: false,
+    mode: "production",
+    resolve: {
+      conditions: ["node", "module", "import", "default"],
+      mainFields: ["module", "main"],
+    },
+    plugins: [
+      {
+        name: "herdr-web-server-shebang",
+        generateBundle(_options, bundle) {
+          const cli = bundle["server.js"];
+          if (cli?.type === "chunk" && !cli.code.startsWith("#!/usr/bin/env node")) {
+            cli.code = `#!/usr/bin/env node\n${cli.code}`;
+          }
+        },
+        async writeBundle(options, bundle) {
+          if (bundle["server.js"] && options.dir) {
+            await chmod(resolve(options.dir, "server.js"), 0o755);
+          }
+        },
+      },
+    ],
+    oxc: {
+      target: "node22",
+    },
+    build: {
+      outDir: WEB_DIST_DIR,
+      emptyOutDir: false,
+      target: "node22",
+      minify: "oxc",
+      sourcemap: false,
+      reportCompressedSize: true,
+      rolldownOptions: {
+        platform: "node",
+        input: {
+          server: resolve(ROOT, "src/web/cli.ts"),
+        },
+        external: [...NODE_EXTERNALS, "bufferutil", "utf-8-validate"],
+        output: {
+          format: "es",
+          entryFileNames: "[name].js",
+          chunkFileNames: "server-[name]-[hash].js",
+        },
+      },
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   if (mode === "host") return createHostBuildConfig();
   if (mode === "client") return createClientBuildConfig();
+  if (mode === "web-client") return createWebClientBuildConfig();
+  if (mode === "web-server") return createWebServerBuildConfig();
   return {
     root: ROOT,
     plugins: [stage3DecoratorsPlugin()],

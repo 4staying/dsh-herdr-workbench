@@ -47,6 +47,8 @@ export interface HostOptions {
     signal: AbortSignal,
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
   timeoutMs?: number;
+  /** Initial scrollback lines requested on terminal.attach (default 2000). */
+  attachHistory?: number;
   /** How long to keep an idle `hc connect` child warm after its last viewer detaches. */
   idleMs?: number;
   latestRelease?: (signal: AbortSignal) => Promise<{ version: string; generation: number }>;
@@ -418,7 +420,16 @@ export class HerdrHost {
       await untilAbort(wire.ready, signal);
       const viewer = await wire.stream(
         "terminal.attach",
-        { terminal, cols, rows, history: 2000, display },
+        {
+          terminal,
+          cols,
+          rows,
+          history:
+            Number.isInteger(this.options.attachHistory) && (this.options.attachHistory ?? 0) >= 0
+              ? this.options.attachHistory!
+              : 2000,
+          display,
+        },
         signal,
       );
       const detach = () => {

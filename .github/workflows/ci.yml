@@ -39,8 +39,10 @@ jobs:
         if: matrix.node-version == '22'
         run: npm run format:check
 
-      - name: Build plugin bundle (Vite)
-        run: npm run build
+      - name: Build plugin bundle & standalone web app (Vite)
+        run: |
+          npm run build
+          npm run build:web
 
       - name: Typecheck
         run: npm run typecheck
@@ -51,3 +53,4 @@ jobs:
           for f in bundle/dist/*.js; do
             node --check "$f"
           done
+          node --check dist-web/server.js

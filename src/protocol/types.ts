@@ -25,6 +25,8 @@ export type TerminalEnd = {
   kind: "lost" | "exited";
   message?: string;
   code?: number;
+  /** True when the remote replay buffer rotated; viewer may clear & auto-reattach. */
+  reset?: boolean;
 };
 
 export interface TerminalAttachOptions {
@@ -42,6 +44,10 @@ export interface TerminalChannel {
   resize(cols: number, rows: number): void;
   focus?(active: boolean): void;
   facts?(display: TerminalDisplay): void;
+  /** Optional hint letting remote transports pause background tab output pushes. */
+  visible?(shown: boolean): void;
+  /** Optional transport-measured RTT (ms) for high-latency scroll pacing. */
+  getRttMs?(): number | undefined;
   /** This viewer only. Never park, close a pane or kill a process. */
   detach(): void;
 }
